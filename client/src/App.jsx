@@ -10,6 +10,7 @@ import SampleBuildsPage from './pages/SampleBuildsPage.jsx'
 import CheckoutPage from './pages/CheckoutPage.jsx'
 import NotFoundPage from './pages/NotFoundPage.jsx'
 import EntryBoundary from './features/intro/EntryBoundary.jsx'
+import GamesGate from './components/GamesGate.jsx'
 import SiteLayout from './layouts/SiteLayout.jsx'
 import './App.css'
 
@@ -25,8 +26,8 @@ export default function App() {
             <Route path="products/part/:partId" element={<ComponentDetailPage />} />
             <Route path="builder" element={<BuilderPage />} />
             <Route path="budget" element={<BudgetPage />} />
-            <Route path="games" element={<GamesPage />} />
-            <Route path="games/:profileId" element={<GameDetailPage />} />
+            <Route path="games" element={<GamesGate><GamesPage /></GamesGate>} />
+            <Route path="games/:profileId" element={<GamesGate><GameDetailPage /></GamesGate>} />
             <Route path="builds" element={<SampleBuildsPage />} />
             <Route path="checkout" element={<CheckoutPage />} />
             <Route path="cart" element={<Navigate to="/" replace />} />

@@ -4,32 +4,32 @@ import './HowItWorks.css'
 
 const steps = [
   {
-    title: 'Choose your goal',
-    description: 'Start from a workload in the Budget finder, a game or software profile, or jump straight into the PC Builder.',
+    title: 'Build your PC',
+    description: 'Open the PC Builder to view and manage your build in one place: add, swap, or remove selected components in each slot and track your estimated total as you go.',
     icon: Target,
-    note: 'Gaming, video editing, motion graphics, graphic design, 3D modeling, audio production, software development, and everyday use are supported.',
+    note: 'Your build saves automatically in this browser.',
   },
   {
-    title: 'Pick your components',
-    description: 'Browse eight component categories with search, filters, and sorting, then add parts to your build or cart, or load a complete plan.',
+    title: 'Choose your components',
+    description: 'Browse eight component categories with search, filters, and sorting, or load a complete plan to get started quickly.',
     icon: Cpu,
     note: '80 parts across processors, graphics, motherboards, memory, storage, power supplies, cases, and coolers.',
   },
   {
     title: 'Check compatibility',
-    description: 'FORGE checks CPU and motherboard sockets, cooler mounting, case form factor support, memory generation, and radiator warnings as you build.',
+    description: 'The PC Builder checks whether your selected components work together — CPU and motherboard socket, cooler mounting, case form factor support, memory generation, and radiator clearance.',
     icon: CheckCircle2,
     note: 'Checks cover socket, mounting, form factor, memory generation, and radiator clearance. GPU length, cooler height, and power draw are not calculated.',
   },
   {
-    title: 'Understand fit',
-    description: 'Compare your build’s estimated scores against game and software planning targets by minimum and recommended tier.',
+    title: 'See game & software fit',
+    description: 'After you create a build, open Games & Software to check its expected fit for specific games and applications using CPU cores, GPU memory, RAM, and storage targets.',
     icon: Gauge,
     note: 'Suitability is an estimate from spec-based scores, not benchmark or frame-rate data.',
   },
   {
     title: 'Review and iterate',
-    description: 'See your estimated total, save your build in this browser, compare budget strategies, and load plans back into the Builder.',
+    description: 'Review your selected components and estimated total, compare compatible plans, update any part, and add the finished build to your cart when you are ready.',
     icon: ClipboardList,
     note: 'Builds auto-save locally in your browser.',
   },

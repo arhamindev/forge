@@ -81,9 +81,14 @@
   color: var(--color-subtle);
 }
 
-.picker__sort .select {
+.picker__sort .select-menu {
+  width: auto;
+}
+
+.picker__sort .select-menu__trigger {
   min-width: 170px;
   height: 44px;
+  min-height: 44px;
 }
 
 .picker__list {
@@ -269,7 +274,11 @@
     flex: 1 1 100%;
   }
 
-  .picker__sort .select {
+  .picker__sort .select-menu {
+    width: 100%;
+  }
+
+  .picker__sort .select-menu__trigger {
     width: 100%;
     min-width: 0;
     height: 44px;

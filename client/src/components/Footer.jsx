@@ -12,7 +12,6 @@ const columns = [
       { label: 'Component catalog', to: '/products' },
       { label: 'PC Builder', to: '/builder' },
       { label: 'Budget finder', to: '/budget' },
-      { label: 'Games & software', to: '/games' },
     ],
   },
   {

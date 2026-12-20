@@ -5,7 +5,14 @@ import { getPartsSync } from '../services/catalog.js'
 import { manufacturerOf } from '../lib/catalogMeta.js'
 import { useBuild } from '../context/BuildContext.jsx'
 import PartVisual from './PartVisual.jsx'
+import SelectMenu from './SelectMenu.jsx'
 import './PartPickerModal.css'
+
+const SORT_OPTIONS = [
+  { value: 'price-asc', label: 'Price: low to high' },
+  { value: 'price-desc', label: 'Price: high to low' },
+  { value: 'name', label: 'Name: A to Z' },
+]
 
 export default function PartPickerModal({ slot, onClose, onSelected }) {
   const { selected, setSlot } = useBuild()
@@ -109,14 +116,9 @@ export default function PartPickerModal({ slot, onClose, onSelected }) {
               placeholder="Search by name, spec, or maker"
             />
           </label>
-          <label className="picker__sort">
-            <span className="sr-only">Sort parts</span>
-            <select className="select" value={sort} onChange={(event) => setSort(event.target.value)}>
-              <option value="price-asc">Price: low to high</option>
-              <option value="price-desc">Price: high to low</option>
-              <option value="name">Name: A to Z</option>
-            </select>
-          </label>
+          <div className="picker__sort">
+            <SelectMenu value={sort} onChange={setSort} options={SORT_OPTIONS} ariaLabel="Sort parts" />
+          </div>
         </div>
 
         <div className="picker__list" role="list">

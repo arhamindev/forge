@@ -9,10 +9,19 @@
       content="FORGE is a PC planning demo: explore compatible components, build a PC with clear compatibility checks, compare budget plans, and check games and software suitability."
     />
     <link rel="icon" type="image/webp" href="/src/assets/images/forge-logo.webp" />
+    <link
+      rel="preload"
+      as="fetch"
+      href="/src/assets/models/gaming-pc.glb"
+      type="model/gltf-binary"
+      media="(min-width: 1025px)"
+      crossorigin="anonymous"
+    />
     <title>FORGE</title>
   </head>
   <body>
     <div id="root"></div>
+    <script type="module" src="/src/features/hero/heroPreload.js"></script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

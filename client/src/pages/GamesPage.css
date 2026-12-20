@@ -73,8 +73,13 @@
   color: var(--color-accent);
 }
 
-.games-sort .select {
+.games-sort .select-menu {
+  width: auto;
+}
+
+.games-sort .select-menu__trigger {
   height: 42px;
+  min-height: 42px;
   min-width: 200px;
 }
 
@@ -343,7 +348,11 @@
     flex-basis: 100%;
   }
 
-  .games-sort .select {
+  .games-sort .select-menu {
+    width: 100%;
+  }
+
+  .games-sort .select-menu__trigger {
     min-width: 0;
     width: 100%;
   }

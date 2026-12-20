@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, Bot, Minus, Plus, RotateCcw, SendHorizonal, Sparkles, WifiOff, X } from 'lucide-react'
 import agentAvatar from '../assets/images/agent-image.png'
@@ -21,6 +21,71 @@ const MODE_COPY = {
   checking: { label: 'Connecting…', note: 'Checking assistant status.' },
 }
 
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  ))
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const handleChange = (event) => setReduced(event.matches)
+    media.addEventListener('change', handleChange)
+    return () => media.removeEventListener('change', handleChange)
+  }, [])
+
+  return reduced
+}
+
+function TypewriterText({ text, animate, onDone, onTick }) {
+  const reduced = usePrefersReducedMotion()
+  const [visibleCount, setVisibleCount] = useState(() => (animate && !reduced ? 0 : text.length))
+  const onDoneRef = useRef(onDone)
+  const onTickRef = useRef(onTick)
+
+  useEffect(() => {
+    onDoneRef.current = onDone
+    onTickRef.current = onTick
+  })
+
+  useEffect(() => {
+    if (!animate) return undefined
+    if (reduced) {
+      onDoneRef.current?.()
+      return undefined
+    }
+    let rafId = 0
+    let start = 0
+    const duration = Math.min(3600, Math.max(900, Math.round(text.length * 9)))
+    const tick = (now) => {
+      if (!start) start = now
+      const progress = Math.min(1, (now - start) / duration)
+      const next = Math.min(text.length, Math.max(1, Math.round(progress * text.length)))
+      setVisibleCount(next)
+      onTickRef.current?.()
+      if (progress < 1) rafId = window.requestAnimationFrame(tick)
+      else onDoneRef.current?.()
+    }
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [animate, reduced, text])
+
+  const done = !animate || reduced || visibleCount >= text.length
+  if (done) return <p>{text}</p>
+
+  return (
+    <>
+      <span className="sr-only">{text}</span>
+      <p aria-hidden="true">
+        {text.slice(0, visibleCount)}
+        <span className="agent-typewriter__caret" aria-hidden="true" />
+      </p>
+    </>
+  )
+}
+
 export default function AIAgentWidget() {
   const {
     messages,
@@ -32,10 +97,12 @@ export default function AIAgentWidget() {
     pageContext,
     agentMode,
     lastSuggestions,
+    revealingId,
     openAgent,
     closeAgent,
     minimizeAgent,
     clearConversation,
+    finishReveal,
     sendMessage,
     retryLast,
   } = useAgent()
@@ -48,11 +115,15 @@ export default function AIAgentWidget() {
     ? pageContext.suggestions.slice(0, 4)
     : DEFAULT_STARTERS
 
-  useEffect(() => {
-    if (!isOpen || isMinimized) return
+  const scrollMessagesToBottom = useCallback(() => {
     const node = messagesRef.current
     if (node) node.scrollTop = node.scrollHeight
-  }, [messages, isSending, error, isOpen, isMinimized])
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen || isMinimized) return
+    scrollMessagesToBottom()
+  }, [messages, isSending, error, isOpen, isMinimized, revealingId, scrollMessagesToBottom])
 
   useEffect(() => {
     if (!isOpen || isMinimized) return
@@ -200,31 +271,43 @@ export default function AIAgentWidget() {
           </div>
         )}
 
-        {messages.map((message) => (
-          <div key={message.id} className={`agent-message agent-message--${message.role}`}>
-            {message.role === 'assistant' && (
-              <span className="agent-message__avatar" aria-hidden="true"><img src={agentAvatar} alt="" /></span>
-            )}
-            <div className="agent-message__body">
-              <div className="agent-message__bubble">
-                {message.role === 'assistant' && message.mode && (
-                  <span className="agent-message__tag">{message.mode === 'ai' ? 'AI' : 'Local guide'}</span>
-                )}
-                <p>{message.content}</p>
-              </div>
-              {Array.isArray(message.actions) && message.actions.length > 0 && (
-                <div className="agent-message__actions">
-                  {message.actions.map((action) => (
-                    <Link key={`${message.id}-${action.to}-${action.label}`} to={action.to} onClick={closeAgent}>
-                      {action.label}
-                      <ArrowUpRight size={13} aria-hidden="true" />
-                    </Link>
-                  ))}
-                </div>
+        {messages.map((message) => {
+          const isRevealing = message.role === 'assistant' && message.id === revealingId
+          return (
+            <div key={message.id} className={`agent-message agent-message--${message.role}`}>
+              {message.role === 'assistant' && (
+                <span className="agent-message__avatar" aria-hidden="true"><img src={agentAvatar} alt="" /></span>
               )}
+              <div className="agent-message__body">
+                <div className="agent-message__bubble">
+                  {message.role === 'assistant' && message.mode && (
+                    <span className="agent-message__tag">{message.mode === 'ai' ? 'AI' : 'Local guide'}</span>
+                  )}
+                  {message.role === 'assistant' ? (
+                    <TypewriterText
+                      text={message.content}
+                      animate={isRevealing}
+                      onDone={() => finishReveal(message.id)}
+                      onTick={scrollMessagesToBottom}
+                    />
+                  ) : (
+                    <p>{message.content}</p>
+                  )}
+                </div>
+                {!isRevealing && Array.isArray(message.actions) && message.actions.length > 0 && (
+                  <div className="agent-message__actions">
+                    {message.actions.map((action) => (
+                      <Link key={`${message.id}-${action.to}-${action.label}`} to={action.to} onClick={closeAgent}>
+                        {action.label}
+                        <ArrowUpRight size={13} aria-hidden="true" />
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
 
         {isSending && (
           <div className="agent-message agent-message--assistant">
@@ -248,7 +331,7 @@ export default function AIAgentWidget() {
           </div>
         )}
 
-        {!isSending && lastSuggestions.length > 0 && messages.length > 0 && (
+        {!isSending && !revealingId && lastSuggestions.length > 0 && messages.length > 0 && (
           <div className="agent-followups">
             <span>Follow up</span>
             <div>

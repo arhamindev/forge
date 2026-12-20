@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, ShoppingCart, UserRound, X } from 'lucide-react'
+import { ArrowUpRight, ShoppingCart, UserRound } from 'lucide-react'
 import forgeLogo from '../assets/images/forge-logo.webp'
 import { useCart } from '../context/CartContext.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -9,7 +9,6 @@ const menuLinks = [
   { label: 'Components', to: '/products' },
   { label: 'PC Builder', to: '/builder' },
   { label: 'Budget finder', to: '/budget' },
-  { label: 'Games & software', to: '/games' },
   { label: 'Sample builds', to: '/builds' },
 ]
 
@@ -104,7 +103,6 @@ export default function SiteHeader() {
           <nav className="iris-menu__content" aria-label="Main navigation">
             <div className="iris-menu__topline">
               <span className="iris-menu__eyebrow">Explore FORGE</span>
-              <button className="iris-menu__close" type="button" onClick={closeMenu} aria-label="Close navigation menu" tabIndex={isOpen ? 0 : -1}><X size={19} aria-hidden="true" /></button>
             </div>
             <ul className="iris-menu__links">
               {menuLinks.map((link, index) => (

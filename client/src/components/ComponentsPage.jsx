@@ -19,7 +19,16 @@ import { useBuild } from '../context/BuildContext.jsx'
 import { usePageContext } from '../context/AgentContext.jsx'
 import PageHeader from '../components/PageHeader.jsx'
 import PartCard from '../components/PartCard.jsx'
+import SelectMenu from './SelectMenu.jsx'
+import { sanitizePriceInput } from '../lib/priceInput.js'
 import './ComponentsPage.css'
+
+const SORT_OPTIONS = [
+  { value: 'featured', label: 'Sort: Featured' },
+  { value: 'price-asc', label: 'Price: low to high' },
+  { value: 'price-desc', label: 'Price: high to low' },
+  { value: 'name', label: 'Name: A to Z' },
+]
 
 export default function ComponentsPage() {
   const { categorySlug } = useParams()
@@ -77,6 +86,16 @@ export default function ComponentsPage() {
   const activeManufacturer = manufacturer === 'all' || manufacturer === 'unspecified' || manufacturers.includes(manufacturer)
     ? manufacturer
     : 'all'
+  const manufacturerOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All manufacturers' },
+      ...manufacturers.map((name) => ({ value: name, label: name })),
+      { value: 'unspecified', label: 'Not listed' },
+    ],
+    [manufacturers],
+  )
+  const numericMaxPrice = Number(maxPrice.trim())
+  const maxPriceValue = maxPrice.trim() !== '' && Number.isFinite(numericMaxPrice) ? numericMaxPrice : null
 
   const visibleProducts = useMemo(() => {
     const normalized = query.trim().toLowerCase()
@@ -86,15 +105,15 @@ export default function ComponentsPage() {
         .toLowerCase()
       return (!normalized || searchable.includes(normalized))
         && (activeManufacturer === 'all' || (activeManufacturer === 'unspecified' ? !manufacturerOf(product) : manufacturerOf(product) === activeManufacturer))
-        && (!maxPrice || parsePrice(product.price) <= Number(maxPrice))
+        && (maxPriceValue === null || parsePrice(product.price) <= maxPriceValue)
     })
     if (sort === 'price-asc') return [...filtered].sort((a, b) => parsePrice(a.price) - parsePrice(b.price))
     if (sort === 'price-desc') return [...filtered].sort((a, b) => parsePrice(b.price) - parsePrice(a.price))
     if (sort === 'name') return [...filtered].sort((a, b) => a.name.localeCompare(b.name))
     return filtered
-  }, [categoryProducts, query, activeManufacturer, maxPrice, sort])
+  }, [categoryProducts, query, activeManufacturer, maxPriceValue, sort])
 
-  const activeFilterCount = [activeManufacturer !== 'all', Boolean(maxPrice)].filter(Boolean).length
+  const activeFilterCount = [activeManufacturer !== 'all', maxPriceValue !== null].filter(Boolean).length
   const pageLabel = activeMeta ? `${activeMeta.name} catalog` : 'Component catalog'
 
   usePageContext({
@@ -222,38 +241,28 @@ export default function ComponentsPage() {
                   Filters
                   {activeFilterCount > 0 && <span className="parts-filter-toggle__count">{activeFilterCount}</span>}
                 </button>
-                <label className="parts-sort">
+                <div className="parts-sort">
                   <ArrowDownWideNarrow size={16} aria-hidden="true" />
-                  <span className="sr-only">Sort components</span>
-                  <select value={sort} onChange={(event) => setSort(event.target.value)}>
-                    <option value="featured">Sort: Featured</option>
-                    <option value="price-asc">Price: low to high</option>
-                    <option value="price-desc">Price: high to low</option>
-                    <option value="name">Name: A to Z</option>
-                  </select>
-                </label>
+                  <SelectMenu value={sort} onChange={setSort} options={SORT_OPTIONS} ariaLabel="Sort components" />
+                </div>
               </div>
 
               <div className={`parts-filter-panel${filterOpen ? ' is-open' : ''}`} id="parts-filters" aria-label="Additional filters">
-                <label>
-                  Manufacturer
-                  <select value={activeManufacturer} onChange={(event) => setManufacturer(event.target.value)}>
-                    <option value="all">All manufacturers</option>
-                    {manufacturers.map((name) => <option key={name} value={name}>{name}</option>)}
-                    <option value="unspecified">Not listed</option>
-                  </select>
-                </label>
-                <label>
-                  Maximum price
+                <div className="parts-filter-field">
+                  <span>Manufacturer</span>
+                  <SelectMenu value={activeManufacturer} onChange={setManufacturer} options={manufacturerOptions} ariaLabel="Filter by manufacturer" />
+                </div>
+                <label className="parts-filter-field">
+                  <span>Maximum price</span>
                   <div className="parts-price-input">
                     <span>$</span>
                     <input
-                      type="number"
-                      min="0"
+                      type="text"
                       inputMode="decimal"
+                      autoComplete="off"
                       placeholder="Any price"
                       value={maxPrice}
-                      onChange={(event) => setMaxPrice(event.target.value)}
+                      onChange={(event) => setMaxPrice(sanitizePriceInput(event.target.value, 2))}
                     />
                   </div>
                 </label>

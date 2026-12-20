@@ -518,3 +518,32 @@
     padding-top: 30px;
   }
 }
+
+@media (max-width: 640px) {
+  .home-paths__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .home-path {
+    min-height: 92px;
+    align-items: center;
+    justify-content: center;
+    padding: 14px 12px;
+    border-radius: 14px;
+    text-align: center;
+  }
+
+  .home-path__top,
+  .home-path p,
+  .home-path__cta {
+    display: none;
+  }
+
+  .home-path h3 {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+}

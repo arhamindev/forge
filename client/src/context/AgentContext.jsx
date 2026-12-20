@@ -59,6 +59,7 @@ export function AgentProvider({ children }) {
   const [pageContext, setPageContext] = useState(null)
   const [agentMode, setAgentMode] = useState('checking')
   const [lastSuggestions, setLastSuggestions] = useState([])
+  const [revealingId, setRevealingId] = useState(null)
   const messagesRef = useRef(messages)
   const pageContextRef = useRef(pageContext)
   const sendingRef = useRef(false)
@@ -94,10 +95,12 @@ export function AgentProvider({ children }) {
   const closeAgent = useCallback(() => {
     setIsOpen(false)
     setIsMinimized(false)
+    setRevealingId(null)
   }, [])
 
   const minimizeAgent = useCallback(() => {
     setIsMinimized((current) => !current)
+    setRevealingId(null)
   }, [])
 
   const clearConversation = useCallback(() => {
@@ -105,6 +108,11 @@ export function AgentProvider({ children }) {
     setError('')
     setLastFailedText('')
     setLastSuggestions([])
+    setRevealingId(null)
+  }, [])
+
+  const finishReveal = useCallback((messageId) => {
+    setRevealingId((current) => (current === messageId ? null : current))
   }, [])
 
   const submitMessage = useCallback(async (rawText, { retry = false } = {}) => {
@@ -112,6 +120,7 @@ export function AgentProvider({ children }) {
     if (!text || sendingRef.current) return
     sendingRef.current = true
     setIsSending(true)
+    setRevealingId(null)
     setError('')
     setLastFailedText('')
 
@@ -141,6 +150,7 @@ export function AgentProvider({ children }) {
         at: new Date().toISOString(),
       }
       setMessages((current) => [...current, assistantMessage])
+      setRevealingId(assistantMessage.id)
       setLastSuggestions(Array.isArray(response.suggestions) ? response.suggestions.filter((item) => typeof item === 'string').slice(0, 4) : [])
       setAgentMode(response.mode === 'ai' ? 'ai' : 'local')
     } catch (requestError) {
@@ -168,14 +178,16 @@ export function AgentProvider({ children }) {
     pageContext,
     agentMode,
     lastSuggestions,
+    revealingId,
     setPageContext,
     openAgent,
     closeAgent,
     minimizeAgent,
     clearConversation,
+    finishReveal,
     sendMessage: (text) => submitMessage(text),
     retryLast,
-  }), [messages, isOpen, isMinimized, isSending, error, lastFailedText, pageContext, agentMode, lastSuggestions, openAgent, closeAgent, minimizeAgent, clearConversation, submitMessage, retryLast])
+  }), [messages, isOpen, isMinimized, isSending, error, lastFailedText, pageContext, agentMode, lastSuggestions, revealingId, openAgent, closeAgent, minimizeAgent, clearConversation, finishReveal, submitMessage, retryLast])
 
   return <AgentContext.Provider value={value}>{children}</AgentContext.Provider>
 }

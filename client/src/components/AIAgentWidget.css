@@ -390,6 +390,29 @@
   text-transform: uppercase;
 }
 
+.agent-typewriter__caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  border-radius: 1px;
+  background: var(--color-accent);
+  vertical-align: -0.18em;
+  animation: agent-caret 0.9s steps(1) infinite;
+}
+
+@keyframes agent-caret {
+  0%,
+  49% {
+    opacity: 1;
+  }
+
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
 .agent-message__actions {
   display: flex;
   flex-wrap: wrap;
@@ -570,13 +593,22 @@
   text-align: center;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 1024px) {
   .agent-launcher {
-    padding: 7px 11px 7px 7px;
+    gap: 0;
+    padding: 5px;
+    border-radius: 50%;
   }
 
-  .agent-launcher__copy span {
+  .agent-launcher__copy,
+  .agent-launcher__spark {
     display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .agent-launcher {
+    padding: 4px;
   }
 
   .agent-launcher__avatar {
@@ -599,6 +631,10 @@
   }
 
   .agent-message__bubble--typing span {
+    animation: none;
+  }
+
+  .agent-typewriter__caret {
     animation: none;
   }
 

@@ -16,7 +16,14 @@ import { getProfilesSync } from '../services/catalog.js'
 import { useBuild } from '../context/BuildContext.jsx'
 import { usePageContext } from '../context/AgentContext.jsx'
 import PageHeader from '../components/PageHeader.jsx'
+import SelectMenu from '../components/SelectMenu.jsx'
 import './GamesPage.css'
+
+const SORT_OPTIONS = [
+  { value: 'budget-asc', label: 'Planning budget: low to high' },
+  { value: 'budget-desc', label: 'Planning budget: high to low' },
+  { value: 'name', label: 'Name: A to Z' },
+]
 
 const FIT_LABELS = {
   'meets-recommended': 'Meets recommended targets',
@@ -130,14 +137,9 @@ export default function GamesPage() {
                 </button>
               ))}
             </div>
-            <label className="games-sort">
-              <span className="sr-only">Sort profiles</span>
-              <select className="select" value={sort} onChange={(event) => setSort(event.target.value)}>
-                <option value="budget-asc">Planning budget: low to high</option>
-                <option value="budget-desc">Planning budget: high to low</option>
-                <option value="name">Name: A to Z</option>
-              </select>
-            </label>
+            <div className="games-sort">
+              <SelectMenu value={sort} onChange={setSort} options={SORT_OPTIONS} ariaLabel="Sort profiles" />
+            </div>
           </div>
 
           <div className="games-toolbar__meta">

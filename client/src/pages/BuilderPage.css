@@ -158,6 +158,14 @@
   color: var(--color-accent);
 }
 
+.builder-slot__details {
+  display: none;
+}
+
+.builder-slot__add-icon {
+  display: none;
+}
+
 .builder-slot__info p {
   margin: 0;
   color: var(--color-muted);
@@ -338,6 +346,102 @@
   .builder-aside__saved {
     order: 4;
     grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 1024px) {
+  .builder-slot {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 14px;
+    height: 92px;
+    align-items: center;
+    padding: 14px 16px;
+  }
+
+  .builder-slot__index,
+  .builder-slot__thumb,
+  .builder-slot__placeholder,
+  .builder-slot__empty-title,
+  .builder-slot__info p,
+  .builder-slot__maker,
+  .builder-slot__side > strong {
+    display: none;
+  }
+
+  .builder-slot__info h3 {
+    margin: 6px 0 0;
+    font-size: 17px;
+    line-height: 1.25;
+  }
+
+  .builder-slot__info h3 a {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .builder-slot__details {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    color: var(--color-accent);
+    font: 600 12px/1.2 var(--font-body);
+    text-decoration: none;
+  }
+
+  .builder-slot__details:hover {
+    text-decoration: underline;
+  }
+
+  .builder-slot:not(.builder-slot--filled) .builder-slot__label {
+    color: var(--color-text);
+    font: 600 17px/1.2 var(--font-display);
+    letter-spacing: -0.02em;
+    text-transform: none;
+  }
+
+  .builder-slot:not(.builder-slot--filled) .builder-slot__label svg {
+    display: none;
+  }
+
+  .builder-slot__buttons {
+    gap: 8px;
+  }
+
+  .builder-slot__buttons .btn {
+    min-height: 38px;
+    padding-inline: 12px;
+  }
+
+  .builder-slot__remove {
+    width: 38px;
+    height: 38px;
+  }
+
+  .builder-slot__add {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 0;
+    border-color: rgba(var(--color-accent-rgb), 0.34);
+    border-radius: 12px;
+    color: var(--color-accent);
+  }
+
+  .builder-slot__add:hover {
+    border-color: rgba(var(--color-accent-rgb), 0.55);
+    background: rgba(var(--color-accent-rgb), 0.08);
+  }
+
+  .builder-slot__add-icon {
+    display: block;
+  }
+
+  .builder-slot__add-label {
+    display: none;
   }
 }
 

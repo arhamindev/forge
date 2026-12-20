@@ -3,25 +3,12 @@ import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   ArrowUpRight,
-  Box,
-  BriefcaseBusiness,
-  Clapperboard,
-  Code2,
-  Film,
-  Gamepad2,
-  Info,
+  Layers,
   LayoutGrid,
-  Music2,
-  Palette,
   Wallet,
   Wrench,
 } from 'lucide-react'
-import {
-  RECOMMENDATION_USE_CASES,
-  formatUSD,
-  generateRecommendations,
-} from '@shared/buildEngine.js'
-import { getPartsSync, getProfilesSync } from '../services/catalog.js'
+import { getPartsSync } from '../services/catalog.js'
 import PartCard from './PartCard.jsx'
 import './HomeDiscover.css'
 
@@ -48,38 +35,15 @@ const PATHS = [
     cta: 'Browse parts',
   },
   {
-    icon: Gamepad2,
-    title: 'Games & software',
-    description: 'Compare your saved build with planning targets for games, video, design, 3D, audio, and code.',
-    to: '/games',
-    cta: 'View profiles',
+    icon: Layers,
+    title: 'Sample builds',
+    description: 'Start from a complete, compatibility-checked example build and load it into the PC Builder.',
+    to: '/builds',
+    cta: 'View sample builds',
   },
 ]
 
-const USE_CASE_ICONS = {
-  gaming: Gamepad2,
-  'video-editing': Film,
-  'motion-graphics': Clapperboard,
-  'graphic-design': Palette,
-  '3d-modeling': Box,
-  'audio-production': Music2,
-  'software-development': Code2,
-  general: BriefcaseBusiness,
-}
-
-const USE_CASE_BUDGETS = {
-  gaming: 1200,
-  'video-editing': 1800,
-  'motion-graphics': 1600,
-  'graphic-design': 1100,
-  '3d-modeling': 2000,
-  'audio-production': 1000,
-  'software-development': 1100,
-  general: 700,
-}
-const BUDGET_PRESETS = [750, 1000, 1200, 1800, 2500]
 const FEATURED_IDS = ['cpu-03', 'gpu-04', 'memory-03', 'storage-03']
-const PREVIEW_PROFILE_IDS = ['competitive-shooter', 'video-editing', 'motion-graphics']
 
 export function HomePaths() {
   return (
@@ -136,110 +100,6 @@ export function HomeFeatured() {
             <PartCard key={product.id} product={product} />
           ))}
         </div>
-      </div>
-    </section>
-  )
-}
-
-export function HomeBudgetStrip() {
-  const minimumBudget = useMemo(
-    () => generateRecommendations(getPartsSync(), { budget: 0, useCase: 'gaming' }).minimumBudget,
-    [],
-  )
-
-  return (
-    <section className="home-budget" aria-labelledby="home-budget-title">
-      <div className="page-container">
-        <div className="home-budget__panel panel">
-          <div className="home-budget__copy">
-            <p className="eyebrow"><span aria-hidden="true" /> Budget discovery</p>
-            <h2 id="home-budget-title">Set a budget. Pick a workload.</h2>
-            <p>
-              FORGE starts from the cheapest compatible core, then allocates your budget by workload priorities and explains every pick.
-              Compare value, balanced, and future-room plans where your budget allows.
-            </p>
-            <div className="home-budget__presets" role="group" aria-label="Popular starting budgets">
-              {BUDGET_PRESETS.map((budget) => (
-                <Link key={budget} to={`/budget?budget=${budget}`}>{formatUSD(budget)}</Link>
-              ))}
-            </div>
-            {minimumBudget && (
-              <p className="home-budget__hint">Complete compatible plans start at about {formatUSD(minimumBudget)}.</p>
-            )}
-            <Link className="btn btn--primary btn--sm" to="/budget">
-              Open Budget finder <ArrowRight size={15} aria-hidden="true" />
-            </Link>
-          </div>
-          <div className="home-budget__uses">
-            {RECOMMENDATION_USE_CASES.map((item) => {
-              const Icon = USE_CASE_ICONS[item.id] ?? Wallet
-              const budget = USE_CASE_BUDGETS[item.id] ?? 1200
-              return (
-                <Link key={item.id} className="home-budget__use" to={`/budget?budget=${budget}&use=${item.id}`}>
-                  <span className="home-budget__use-icon" aria-hidden="true"><Icon size={18} /></span>
-                  <span>
-                    <strong>{item.label}</strong>
-                    <small>{formatUSD(budget)} example plan</small>
-                  </span>
-                  <ArrowUpRight size={15} aria-hidden="true" />
-                </Link>
-              )
-            })}
-          </div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-export function HomeGamesPreview() {
-  const profiles = getProfilesSync()
-  const previews = useMemo(
-    () => PREVIEW_PROFILE_IDS.map((id) => profiles.find((profile) => profile.id === id)).filter(Boolean),
-    [profiles],
-  )
-
-  return (
-    <section className="home-section home-games" aria-labelledby="home-games-title">
-      <div className="page-container">
-        <div className="home-section__head">
-          <div>
-            <p className="eyebrow"><span aria-hidden="true" /> Games &amp; software</p>
-            <h2 id="home-games-title">Check targets before you commit.</h2>
-          </div>
-          <div className="home-section__aside">
-            <p className="home-section__intro">Compare minimum and recommended planning targets with your saved build&rsquo;s estimated scores.</p>
-            <Link className="home-section__link" to="/games">Explore all profiles <ArrowUpRight size={15} aria-hidden="true" /></Link>
-          </div>
-        </div>
-
-        <div className="home-games__grid">
-          {previews.map((profile) => (
-            <Link className="home-game" to={`/games/${profile.id}`} key={profile.id}>
-              <div className="home-game__tags">
-                <span className={`tag${profile.kind === 'Game' ? ' tag--accent' : ''}`}>{profile.kind}</span>
-                <span className="tag">{profile.genre}</span>
-              </div>
-              <h3>{profile.name}</h3>
-              <p>{profile.summary}</p>
-              <dl>
-                <div>
-                  <dt>Recommended targets</dt>
-                  <dd>{profile.recommended.cpuCores}+ cores · {profile.recommended.gpuVramGB} GB VRAM · {profile.recommended.ramGB} GB RAM · {profile.recommended.storageGB} GB storage</dd>
-                </div>
-                <div>
-                  <dt>Planning budget</dt>
-                  <dd>{formatUSD(profile.planningBudget)}</dd>
-                </div>
-              </dl>
-              <span className="home-game__cta">View targets &amp; plan <ArrowRight size={15} aria-hidden="true" /></span>
-            </Link>
-          ))}
-        </div>
-        <p className="home-games__note">
-          <Info size={14} aria-hidden="true" />
-          Profiles are planning targets, not published publisher system requirements.
-        </p>
       </div>
     </section>
   )

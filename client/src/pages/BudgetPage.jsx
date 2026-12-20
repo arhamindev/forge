@@ -25,6 +25,7 @@ import { usePageContext } from '../context/AgentContext.jsx'
 import PageHeader from '../components/PageHeader.jsx'
 import BuildRecommendationCard from '../components/BuildRecommendationCard.jsx'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
+import { sanitizePriceInput } from '../lib/priceInput.js'
 import './BudgetPage.css'
 
 const USE_CASE_ICONS = {
@@ -200,13 +201,11 @@ export default function BudgetPage() {
                   <input
                     id="budget-input"
                     className="input"
-                    type="number"
+                    type="text"
                     inputMode="numeric"
-                    min="300"
-                    max="20000"
-                    step="50"
+                    autoComplete="off"
                     value={budgetInput}
-                    onChange={(event) => handleBudgetChange(event.target.value)}
+                    onChange={(event) => handleBudgetChange(sanitizePriceInput(event.target.value, 2))}
                     placeholder="Enter your budget"
                   />
                 </div>
@@ -246,7 +245,6 @@ export default function BudgetPage() {
                       <span className="budget-use__icon"><Icon size={18} aria-hidden="true" /></span>
                       <span className="budget-use__copy">
                         <strong>{item.label}</strong>
-                        <span>{item.description}</span>
                       </span>
                     </label>
                   )

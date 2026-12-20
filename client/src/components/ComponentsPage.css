@@ -138,20 +138,30 @@
   position: relative;
 }
 
-.parts-sort select,
-.parts-filter-panel select {
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  appearance: none;
-  background: transparent;
-  color: var(--color-text);
-  cursor: pointer;
-  font: 500 12px/1.3 var(--font-body);
+.parts-sort .select-menu {
+  width: auto;
 }
 
-.parts-sort select {
-  padding-right: 3px;
+.parts-sort .select-menu__trigger {
+  min-height: 0;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-text);
+  font: 500 12px/1.3 var(--font-body);
+  white-space: nowrap;
+}
+
+.parts-sort .select-menu__trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.parts-sort .select-menu__trigger.is-open {
+  box-shadow: none;
 }
 
 .parts-sort option,
@@ -176,7 +186,8 @@
   display: grid;
 }
 
-.parts-filter-panel > label {
+.parts-filter-panel > label,
+.parts-filter-panel > .parts-filter-field {
   display: grid;
   gap: 8px;
   color: var(--color-muted);
@@ -185,7 +196,14 @@
   text-transform: uppercase;
 }
 
-.parts-filter-panel select,
+.parts-filter-panel .select-menu__trigger {
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--color-surface);
+  font: 500 12px/1.3 var(--font-body);
+}
+
 .parts-price-input {
   width: 100%;
   box-sizing: border-box;

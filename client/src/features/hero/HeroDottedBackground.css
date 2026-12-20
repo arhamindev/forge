@@ -1,0 +1,13 @@
+.hero-dots {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hero-dots__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

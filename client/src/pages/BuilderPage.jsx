@@ -11,6 +11,7 @@ import {
   Monitor,
   Package,
   Pencil,
+  Plus,
   RotateCcw,
   ShoppingCart,
   Trash2,
@@ -242,6 +243,9 @@ export default function BuilderPage() {
                         <div className="builder-slot__info">
                           <span className="builder-slot__label"><Icon size={13} aria-hidden="true" /> {slot.label}</span>
                           <h3><Link to={`/products/part/${part.id}`}>{part.name}</Link></h3>
+                          <Link className="builder-slot__details" to={`/products/part/${part.id}`}>
+                            See Details <ArrowRight size={12} aria-hidden="true" />
+                          </Link>
                           <p>{part.specs}</p>
                           <span className="builder-slot__maker">{manufacturerOf(part) || 'FORGE'} · {part.category}</span>
                         </div>
@@ -269,12 +273,19 @@ export default function BuilderPage() {
                         </div>
                         <div className="builder-slot__info">
                           <span className="builder-slot__label"><Icon size={13} aria-hidden="true" /> {slot.label}</span>
-                          <h3>No {slot.label.toLowerCase()} selected</h3>
+                          <h3 className="builder-slot__empty-title">No {slot.label.toLowerCase()} selected</h3>
                           <p>{SLOT_HINTS[slot.key]}</p>
                         </div>
                         <div className="builder-slot__side">
-                          <button type="button" className="btn btn--secondary btn--sm" onClick={() => setPickerSlot(slot.key)}>
-                            Choose {slot.label.toLowerCase()}
+                          <button
+                            type="button"
+                            className="btn btn--secondary btn--sm builder-slot__add"
+                            onClick={() => setPickerSlot(slot.key)}
+                            aria-label={`Choose ${slot.label.toLowerCase()}`}
+                            title={`Choose ${slot.label.toLowerCase()}`}
+                          >
+                            <Plus className="builder-slot__add-icon" size={20} aria-hidden="true" />
+                            <span className="builder-slot__add-label">Choose {slot.label.toLowerCase()}</span>
                           </button>
                         </div>
                       </>
