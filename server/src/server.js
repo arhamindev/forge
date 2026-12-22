@@ -111,9 +111,9 @@ function serveStatic(req, res, distDir) {
   sendText(res, 503, 'The FORGE client build was not found. Run "npm run build" in the project root, or use "npm run dev" for the Vite development server.')
 }
 
-export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.env } = {}) {
+export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.env, dbPool = null } = {}) {
   const store = createFileStore(resolveDataDir(env))
-  const context = { env, store }
+  const context = { env, store, dbPool }
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost')

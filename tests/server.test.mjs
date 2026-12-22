@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createForgeServer } from '../server/src/server.js'
+import { startServer as startAppServer } from '../server/src/app.js'
 
 const savedApiKey = process.env.AI_API_KEY
 delete process.env.AI_API_KEY
@@ -156,6 +157,139 @@ test('CORS_ORIGIN can replace the default dev allowlist', async () => {
   } finally {
     await close()
   }
+})
+
+test('startup verifies PostgreSQL before listening', async () => {
+  let queryCount = 0
+  let endCount = 0
+  let finishEnd
+  let errorHandler = null
+  const dbPool = {
+    on(event, handler) {
+      if (event === 'error') errorHandler = handler
+      return this
+    },
+    async query(sql) {
+      assert.equal(sql, 'SELECT 1')
+      queryCount += 1
+      return { rows: [{ '?column?': 1 }] }
+    },
+    end() {
+      endCount += 1
+      return new Promise((resolve) => { finishEnd = resolve })
+    },
+  }
+
+  const server = await startAppServer({
+    env: { PORT: 0, HOST: '127.0.0.1' },
+    dbPoolFactory: () => dbPool,
+  })
+  try {
+    assert.equal(queryCount, 1)
+    assert.equal(server.dbPool, dbPool)
+    assert.equal(typeof errorHandler, 'function')
+    assert.equal(server.listening, true)
+    const firstShutdown = server.shutdown()
+    const secondShutdown = server.shutdown()
+    assert.equal(firstShutdown, secondShutdown)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(endCount, 1)
+    let shutdownComplete = false
+    firstShutdown.then(() => { shutdownComplete = true })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(shutdownComplete, false)
+    finishEnd()
+    await firstShutdown
+    assert.equal(endCount, 1)
+  } finally {
+    if (server.listening) await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('startup does not listen when PostgreSQL verification fails', async () => {
+  let endCount = 0
+  const dbPool = {
+    on() {},
+    async query() {
+      throw new Error('connection refused')
+    },
+    async end() {
+      endCount += 1
+    },
+  }
+
+  const error = await startAppServer({
+    env: { PORT: 0, HOST: '127.0.0.1' },
+    dbPoolFactory: () => dbPool,
+  }).then(
+    () => assert.fail('startup should reject when PostgreSQL is unavailable'),
+    (startupError) => startupError,
+  )
+  assert.match(error.message, /PostgreSQL connection check failed/)
+  assert.equal(endCount, 1)
+})
+
+test('shutdown during pending PostgreSQL startup waits and closes the pool once', async () => {
+  let beginQuery
+  let completeQuery
+  let endCount = 0
+  const queryStarted = new Promise((resolve) => { beginQuery = resolve })
+  const dbPool = {
+    on() {},
+    query() {
+      beginQuery()
+      return new Promise((resolve) => { completeQuery = resolve })
+    },
+    async end() {
+      endCount += 1
+    },
+  }
+  const controller = new AbortController()
+  const startup = startAppServer({
+    env: { PORT: 0, HOST: '127.0.0.1' },
+    dbPoolFactory: () => dbPool,
+    signal: controller.signal,
+  }).then(
+    () => assert.fail('startup should cancel after a shutdown signal'),
+    (error) => error,
+  )
+
+  await queryStarted
+  controller.abort()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(endCount, 0)
+  completeQuery({ rows: [{ '?column?': 1 }] })
+  const error = await startup
+  assert.match(error.message, /FORGE startup cancelled/)
+  assert.equal(endCount, 1)
+})
+
+test('pool cleanup failure does not hide the PostgreSQL startup error', async () => {
+  const databaseError = new Error('connection refused')
+  const cleanupError = new Error('pool close failed')
+  let endCount = 0
+  const dbPool = {
+    on() {},
+    async query() {
+      throw databaseError
+    },
+    async end() {
+      endCount += 1
+      throw cleanupError
+    },
+  }
+
+  const error = await startAppServer({
+    env: { PORT: 0, HOST: '127.0.0.1' },
+    dbPoolFactory: () => dbPool,
+  }).then(
+    () => assert.fail('startup should reject when PostgreSQL is unavailable'),
+    (startupError) => startupError,
+  )
+  assert.match(error.message, /PostgreSQL connection check failed/)
+  assert.equal(error.cause, databaseError)
+  assert.equal(error.cleanupError, cleanupError)
+  assert.equal(endCount, 1)
 })
 
 test('production server serves built SPA files with fallback and safe caching', async () => {
