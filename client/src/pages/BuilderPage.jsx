@@ -25,6 +25,7 @@ import {
   generateRecommendations,
   parsePrice,
 } from '@shared/buildEngine.js'
+import { formatPartSpecs } from '@shared/catalog.js'
 import { getPartsSync } from '../services/catalog.js'
 import { manufacturerOf } from '../lib/catalogMeta.js'
 import { useBuild } from '../context/BuildContext.jsx'
@@ -72,7 +73,7 @@ export default function BuilderPage() {
   }, [])
 
   const filledCount = BUILD_SLOTS.filter((slot) => Boolean(evaluation.items[slot.key])).length
-  const canAddBuildToCart = evaluation.complete && evaluation.compatible
+  const canAddBuildToCart = evaluation.usable
   const customBuild = useMemo(
     () => (selectedParts.length === BUILD_SLOTS.length
       ? {
@@ -90,14 +91,17 @@ export default function BuilderPage() {
 
   let mobileStatusLabel = 'Incomplete build'
   let mobileStatusTone = 'neutral'
-  if (!evaluation.compatible) {
-    mobileStatusLabel = 'Needs attention'
+  if (!evaluation.noKnownConflicts) {
+    mobileStatusLabel = 'Known incompatibility'
     mobileStatusTone = 'error'
+  } else if (evaluation.compatibilityStatus === 'needs-review') {
+    mobileStatusLabel = 'Needs verification'
+    mobileStatusTone = 'warn'
   } else if (evaluation.warnings.length > 0) {
-    mobileStatusLabel = evaluation.complete ? 'Compatible · warnings' : 'Warnings found'
+    mobileStatusLabel = 'Review warnings'
     mobileStatusTone = 'warn'
   } else if (evaluation.complete) {
-    mobileStatusLabel = 'Complete & compatible'
+    mobileStatusLabel = 'Complete & verified'
     mobileStatusTone = 'ok'
   } else if (filledCount === 0) {
     mobileStatusLabel = 'No parts yet'
@@ -111,6 +115,7 @@ export default function BuilderPage() {
     total: evaluation.total,
     complete: evaluation.complete,
     compatible: evaluation.compatible,
+    compatibilityStatus: evaluation.compatibilityStatus,
     suggestions: evaluation.complete
       ? ['Review my current build', 'What should I check before buying?', 'Find similar parts in the catalog']
       : ['Review my current build', 'What parts am I missing?', 'Recommend parts for a $1,200 gaming PC'],
@@ -154,7 +159,9 @@ export default function BuilderPage() {
   function handleAddBuildToCart() {
     if (!canAddBuildToCart || !customBuild) return
     addBuildToCart(customBuild)
-    setNotice('Your complete custom build was added to your cart as one PC package.')
+    setNotice(evaluation.compatible
+      ? 'Your complete custom build was added to your cart as one PC package.'
+      : 'Your build was added to your cart. Review all compatibility warnings and source verification before checkout.')
   }
 
   function handleConfirm() {
@@ -246,7 +253,7 @@ export default function BuilderPage() {
                           <Link className="builder-slot__details" to={`/products/part/${part.id}`}>
                             See Details <ArrowRight size={12} aria-hidden="true" />
                           </Link>
-                          <p>{part.specs}</p>
+                          <p>{formatPartSpecs(part)}</p>
                           <span className="builder-slot__maker">{manufacturerOf(part) || 'FORGE'} · {part.category}</span>
                         </div>
                         <div className="builder-slot__side">
@@ -330,7 +337,7 @@ export default function BuilderPage() {
                       type="button"
                       className="btn btn--secondary"
                       disabled
-                      title={evaluation.complete ? 'Resolve compatibility errors before adding the build to your cart.' : 'Fill all 8 slots before adding the build to your cart.'}
+                      title={evaluation.complete ? 'Resolve known compatibility conflicts before adding the build to your cart.' : 'Fill all 8 slots before adding the build to your cart.'}
                     >
                       <ShoppingCart size={16} aria-hidden="true" /> Add complete build to cart
                     </button>
@@ -352,9 +359,11 @@ export default function BuilderPage() {
                   <p className="builder-aside__cart-hint">
                     {!evaluation.complete
                       ? 'Fill all 8 slots to add your build to the cart as one PC package.'
-                      : !evaluation.compatible
-                        ? 'Resolve compatibility errors to add your build to the cart.'
-                        : 'Adds all 8 parts as one complete, compatibility-checked PC package.'}
+                      : !evaluation.noKnownConflicts
+                        ? 'Resolve known compatibility conflicts before adding your build to the cart.'
+                        : evaluation.compatible
+                          ? 'Adds all 8 parts as a complete build with SKU-verified compatibility.'
+                          : 'This build has no known conflict, but some compatibility facts or source verification remain incomplete. Review them before checkout.'}
                   </p>
                   {filledCount > 0 && (
                     <button type="button" className="btn btn--ghost btn--sm builder-aside__clear" onClick={() => setConfirmAction('clear')}>

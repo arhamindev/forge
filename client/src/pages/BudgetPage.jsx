@@ -181,10 +181,10 @@ export default function BudgetPage() {
         eyebrow="Budget finder"
         title="A clear plan for every"
         accent="budget."
-        description="Enter your own budget and choose a specific workload. FORGE builds complete, compatibility-checked plans from the catalog and updates them live as you adjust either choice."
+        description="Enter your own budget and choose a specific workload. FORGE generates complete planning configurations from the catalog and updates them live as you adjust either choice."
         meta={(
           <>
-            <strong>Compatible plans, explained live</strong>
+            <strong>Build plans, explained live</strong>
             Estimated prices from the FORGE catalog. Confirm final pricing before purchase.
           </>
         )}
@@ -345,8 +345,8 @@ export default function BudgetPage() {
                   <div className="budget-results__note panel">
                     <Info size={16} aria-hidden="true" />
                     <p>
-                      These are planning suggestions generated from FORGE catalog parts and prices. They are compatibility-checked
-                      but are not verified retail builds, benchmarks, or quotes. Confirm final part dimensions, power needs, and prices before purchasing.
+                      These are planning suggestions generated from FORGE catalog parts and prices. Some compatibility facts are unknown
+                      and catalog entries are not SKU-verified. Confirm final part dimensions, power needs, and prices before purchasing.
                     </p>
                   </div>
                 </>

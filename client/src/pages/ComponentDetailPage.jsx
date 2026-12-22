@@ -18,6 +18,7 @@ import {
   parsePart,
   parsePrice,
 } from '@shared/buildEngine.js'
+import { formatPartSpecs } from '@shared/catalog.js'
 import { getPartsSync } from '../services/catalog.js'
 import { metaForCategoryName, manufacturerOf } from '../lib/catalogMeta.js'
 import { useBuild } from '../context/BuildContext.jsx'
@@ -84,7 +85,7 @@ export default function ComponentDetailPage() {
     category: product?.category ?? null,
     slot: slot ?? null,
     price: product?.price ?? null,
-    specs: product?.specs ?? null,
+    specs: product ? formatPartSpecs(product) : null,
     isSelected,
     inBuild: Boolean(existing),
     compatibilityErrors: compatibility?.errors?.map((issue) => issue.title) ?? [],
@@ -134,7 +135,7 @@ export default function ComponentDetailPage() {
         ]}
         eyebrow={`${product.category} · FORGE catalog`}
         title={product.name}
-        description={product.specs}
+        description={formatPartSpecs(product)}
         actions={(
           <>
             <button type="button" className="btn btn--primary btn--sm" onClick={handleCartClick}>
@@ -193,7 +194,7 @@ export default function ComponentDetailPage() {
                   </div>
                   <span className="tag">{product.category}</span>
                 </div>
-                <p className="part-detail__raw-spec">{product.specs || 'Specifications not listed.'}</p>
+                <p className="part-detail__raw-spec">{formatPartSpecs(product) || 'Specifications not listed.'}</p>
                 <dl className="part-detail__spec-list">
                   <div><dt>Category</dt><dd>{product.category}</dd></div>
                   <div><dt>Manufacturer</dt><dd>{manufacturerOf(product) || 'FORGE'}</dd></div>
@@ -218,7 +219,7 @@ export default function ComponentDetailPage() {
 
                 {!slot && (
                   <p className="part-detail__compat-copy">
-                    This category is not part of the compatibility-checked PC Builder slots.
+                    This category is not one of the eight PC Builder slots.
                   </p>
                 )}
 

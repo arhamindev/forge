@@ -123,7 +123,7 @@ export function buildScriptedAgentReply(payload = {}) {
     const use = detectUse(text)
     if (budget) {
       return makeReply(
-        `I can open the Budget finder for a $${budget.toLocaleString('en-US')} ${use.label.toLowerCase()} plan. It generates complete, compatibility-checked configurations from the FORGE catalog with estimated prices, not live retailer quotes.`,
+        `I can open the Budget finder for a $${budget.toLocaleString('en-US')} ${use.label.toLowerCase()} plan. It generates complete configurations with no detected hard conflicts, but some checks and source verification remain unresolved; prices are estimates, not live retailer quotes.`,
         {
           payload,
           actions: [

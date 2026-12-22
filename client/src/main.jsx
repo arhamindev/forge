@@ -6,20 +6,23 @@ import { BuildProvider } from './context/BuildContext.jsx'
 import { AuthProvider } from './context/AuthContext.jsx'
 import { CartProvider } from './context/CartContext.jsx'
 import { AgentProvider } from './context/AgentContext.jsx'
+import { CatalogProvider } from './context/CatalogContext.jsx'
 import './index.css'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
-      <BuildProvider>
-        <AuthProvider>
-          <CartProvider>
-            <AgentProvider>
-              <App />
-            </AgentProvider>
-          </CartProvider>
-        </AuthProvider>
-      </BuildProvider>
+      <CatalogProvider>
+        <BuildProvider>
+          <AuthProvider>
+            <CartProvider>
+              <AgentProvider>
+                <App />
+              </AgentProvider>
+            </CartProvider>
+          </AuthProvider>
+        </BuildProvider>
+      </CatalogProvider>
     </BrowserRouter>
   </StrictMode>,
 )

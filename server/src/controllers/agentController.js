@@ -1,5 +1,6 @@
 import { getAgentStatus, generateAgentReply } from '../services/agentService.js'
 import { HttpError, readJsonBody, sendJson } from '../middleware/http.js'
+import { listProducts } from '../services/catalogRepository.js'
 
 const MAX_MESSAGES = 16
 const MAX_MESSAGE_CHARS = 4000
@@ -39,6 +40,10 @@ function validateChatPayload(body) {
       total: Number(context.build.total) || 0,
       complete: Boolean(context.build.complete),
       compatible: Boolean(context.build.compatible),
+      compatibilityStatus: typeof context.build.compatibilityStatus === 'string'
+        ? context.build.compatibilityStatus.slice(0, 40)
+        : 'unknown',
+      noKnownConflicts: Boolean(context.build.noKnownConflicts),
       missingSlots: Array.isArray(context.build.missingSlots) ? context.build.missingSlots.slice(0, 8).filter((slot) => typeof slot === 'string') : [],
       metrics: context.build.metrics && typeof context.build.metrics === 'object' ? context.build.metrics : {},
       issues: Array.isArray(context.build.issues) ? context.build.issues.slice(0, 12).filter((issue) => issue && typeof issue === 'object').map((issue) => ({
@@ -66,9 +71,11 @@ export function handleAgentStatus(_req, res) {
   sendJson(res, 200, getAgentStatus())
 }
 
-export async function handleAgentChat(req, res) {
+export async function handleAgentChat(req, res, { dbPool }) {
+  if (!dbPool) throw new HttpError(503, 'catalog_unavailable', 'The FORGE catalog is unavailable right now.')
   const body = await readJsonBody(req)
   const payload = validateChatPayload(body)
-  const reply = await generateAgentReply(payload)
+  const parts = await listProducts(dbPool)
+  const reply = await generateAgentReply(payload, { parts })
   sendJson(res, 200, reply)
 }

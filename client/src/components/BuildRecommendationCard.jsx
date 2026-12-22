@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, CheckCircle2, ChevronDown, Gauge, Layers, ShoppingCart, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Gauge, Layers, ShoppingCart, Sparkles } from 'lucide-react'
 import { formatUSD, parsePrice } from '@shared/buildEngine.js'
 import { useCart } from '../context/CartContext.jsx'
 import './BuildRecommendationCard.css'
@@ -9,9 +9,11 @@ export default function BuildRecommendationCard({ build, onLoad, onOpen, budget,
   const remaining = typeof budget === 'number' ? budget - build.total : build.remaining
   const metrics = build.metrics ?? {}
   const inCart = isBuildInCart(build)
+  const buildIsUsable = build.evaluation?.usable === true
+  const isVerified = build.evaluation?.compatibilityStatus === 'compatible'
 
   function handleAddToCart() {
-    addBuildToCart(build)
+    if (buildIsUsable) addBuildToCart(build)
   }
 
   return (
@@ -32,7 +34,10 @@ export default function BuildRecommendationCard({ build, onLoad, onOpen, budget,
       </header>
 
       <div className="rec-card__badges">
-        <span className="tag tag--success"><CheckCircle2 size={12} aria-hidden="true" /> Complete &amp; compatible</span>
+        <span className={`tag${isVerified ? ' tag--success' : ''}`}>
+          {isVerified ? <CheckCircle2 size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
+          {isVerified ? 'Complete & SKU-verified' : 'Complete · needs compatibility review'}
+        </span>
         <span className="tag"><Layers size={12} aria-hidden="true" /> {build.slotItems.length} parts</span>
         {metrics.cpuCores > 0 && <span className="tag"><Gauge size={12} aria-hidden="true" /> {metrics.cpuCores} CPU cores · {metrics.gpuVramGB}GB VRAM · {metrics.ramGB}GB RAM</span>}
       </div>
@@ -59,14 +64,14 @@ export default function BuildRecommendationCard({ build, onLoad, onOpen, budget,
       </details>
 
       <footer className="rec-card__foot">
-        <p>Estimated prices from the FORGE catalog. Confirm final pricing before purchase.</p>
+        <p>Catalog specifications and prices are estimates. Compatibility is not manufacturer/SKU-verified; review warnings and confirm fit before purchase.</p>
         <div className="rec-card__actions">
           {inCart ? (
             <button type="button" className="btn btn--secondary btn--sm" onClick={openDrawer}>
               <ShoppingCart size={15} aria-hidden="true" /> In cart · View cart
             </button>
           ) : (
-            <button type="button" className="btn btn--secondary btn--sm" onClick={handleAddToCart}>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={handleAddToCart} disabled={!buildIsUsable}>
               <ShoppingCart size={15} aria-hidden="true" /> Add build to cart
             </button>
           )}

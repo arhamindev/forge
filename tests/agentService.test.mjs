@@ -1,9 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { getCatalogProducts } from '../shared/catalog.js'
 import { generateAgentReply, getAgentStatus } from '../server/src/services/agentService.js'
+
+const PARTS = getCatalogProducts(JSON.parse(readFileSync(new URL('../client/src/data/parts.json', import.meta.url), 'utf8')))
+const PROFILES = JSON.parse(readFileSync(new URL('../client/src/data/games.json', import.meta.url), 'utf8'))
 
 function payload(text = 'Review my current build', context = { page: { page: 'builder', pageLabel: 'PC Builder' }, build: { items: [] } }) {
   return { messages: [{ role: 'user', content: text }], context }
+}
+
+function runAgent(message, options = {}) {
+  return generateAgentReply(message, { parts: PARTS, ...options })
 }
 
 test('status reports local mode without a key and AI mode without exposing secrets', () => {
@@ -23,7 +32,7 @@ test('status reports local mode without a key and AI mode without exposing secre
 
 test('local mode replies without calling fetch', async () => {
   let calls = 0
-  const result = await generateAgentReply(payload('What can I build with a $1,200 gaming PC?'), {
+  const result = await runAgent(payload('What can I build with a $1,200 gaming PC?'), {
     env: {},
     fetchImpl: () => {
       calls += 1
@@ -55,7 +64,7 @@ test('AI mode calls the OpenAI-compatible endpoint server-side and validates JSO
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }
 
-  const result = await generateAgentReply(payload(), {
+  const result = await runAgent(payload(), {
     env: {
       AI_API_KEY: 'sk-server-only-secret',
       AI_BASE_URL: 'https://ai.example.test/v1/',
@@ -74,8 +83,8 @@ test('AI mode calls the OpenAI-compatible endpoint server-side and validates JSO
   assert.equal(body.messages[0].role, 'system')
   assert.match(body.messages[0].content, /Current saved build context/)
   assert.match(body.messages[0].content, /PC Builder/)
-  assert.match(body.messages[0].content, /Ember 8-Core 8300/)
-  assert.match(body.messages[0].content, /Video Editing Workstation/)
+  assert.ok(body.messages[0].content.includes(PARTS[0].name))
+  assert.ok(body.messages[0].content.includes(PROFILES.find((profile) => profile.id === 'video-editing').name))
   assert.deepEqual(body.messages.at(-1), { role: 'user', content: 'Review my current build' })
 
   assert.equal(result.mode, 'ai')
@@ -89,7 +98,7 @@ test('AI plain-text replies are preserved and use local action fallbacks', async
   const fetchImpl = async () => new Response(JSON.stringify({
     choices: [{ message: { content: 'Plain text answer without JSON.' } }],
   }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-  const result = await generateAgentReply(payload('Review my current build'), {
+  const result = await runAgent(payload('Review my current build'), {
     env: { AI_API_KEY: 'sk-test', AI_BASE_URL: 'https://ai.example.test/v1', AI_MODEL: 'demo' },
     fetchImpl,
   })
@@ -101,7 +110,7 @@ test('AI plain-text replies are preserved and use local action fallbacks', async
 
 test('AI provider failures fall back to a clearly labeled local reply', async () => {
   const failingFetch = async () => new Response('provider down', { status: 502 })
-  const failed = await generateAgentReply(payload('Review my current build'), {
+  const failed = await runAgent(payload('Review my current build'), {
     env: { AI_API_KEY: 'sk-test', AI_BASE_URL: 'https://ai.example.test/v1', AI_MODEL: 'demo' },
     fetchImpl: failingFetch,
   })
@@ -112,19 +121,19 @@ test('AI provider failures fall back to a clearly labeled local reply', async ()
   assert.ok(failed.actions.some((action) => action.to === '/builder'))
 
   const networkError = async () => { throw new Error('connect ECONNREFUSED') }
-  const errored = await generateAgentReply(payload('What is the cheapest compatible build?'), {
+  const errored = await runAgent(payload('What is the cheapest compatible build?'), {
     env: { AI_API_KEY: 'sk-test', AI_BASE_URL: 'https://ai.example.test/v1', AI_MODEL: 'demo' },
     fetchImpl: networkError,
   })
   assert.equal(errored.mode, 'local')
-  assert.match(errored.reply, /\$562/)
+  assert.match(errored.reply, /starts at \$[\d,]+/)
   assert.match(errored.reply, /local FORGE guide/i)
   assert.equal(JSON.stringify(errored).includes('sk-test'), false)
 
   const unusable = async () => new Response(JSON.stringify({
     choices: [{ message: { content: JSON.stringify({ nope: true }) } }],
   }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-  const fallback = await generateAgentReply(payload('What is the cheapest compatible build?'), {
+  const fallback = await runAgent(payload('What is the cheapest compatible build?'), {
     env: { AI_API_KEY: 'sk-test', AI_BASE_URL: 'https://ai.example.test/v1', AI_MODEL: 'demo' },
     fetchImpl: unusable,
   })

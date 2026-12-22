@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react'
 import { formatUSD, parsePrice } from '@shared/buildEngine.js'
+import { formatPartSpecs } from '@shared/catalog.js'
 import { getDemoParts } from '../services/catalog.js'
 import {
   CATALOG_CATEGORIES,
@@ -100,7 +101,7 @@ export default function ComponentsPage() {
   const visibleProducts = useMemo(() => {
     const normalized = query.trim().toLowerCase()
     const filtered = categoryProducts.filter((product) => {
-      const searchable = [product.name, product.category, product.mark, manufacturerOf(product), product.specs]
+      const searchable = [product.name, product.category, product.mark, manufacturerOf(product), formatPartSpecs(product)]
         .join(' ')
         .toLowerCase()
       return (!normalized || searchable.includes(normalized))
@@ -160,7 +161,7 @@ export default function ComponentsPage() {
         accent="components."
         description={activeMeta
           ? activeMeta.blurb
-          : 'Explore the FORGE catalog by category. Search, filter, and sort parts, then add them straight into your compatibility-checked build.'}
+          : 'Explore the FORGE catalog by category. Search, filter, and sort parts, then add them to your build to review compatibility checks.'}
         actions={(
           <>
             <Link className="btn btn--primary btn--sm" to="/builder">
@@ -317,7 +318,7 @@ export default function ComponentsPage() {
                   </div>
                   <p className="build-list-note" aria-live="polite">
                     {selectedParts.length > 0
-                      ? `${selectedParts.length} of 8 build slots filled · Estimated total ${formatUSD(evaluation.total)} · ${evaluation.compatible ? 'No blocking compatibility errors' : `${evaluation.errors.length} compatibility issue${evaluation.errors.length === 1 ? '' : 's'} to review`}`
+                      ? `${selectedParts.length} of 8 build slots filled · Estimated total ${formatUSD(evaluation.total)} · ${evaluation.compatible ? 'Compatibility verified' : evaluation.noKnownConflicts ? 'No known conflict · review unknowns' : `${evaluation.errors.length} known conflict${evaluation.errors.length === 1 ? '' : 's'} to review`}`
                       : 'Your build is saved automatically in this browser when you add parts.'}
                   </p>
                 </>

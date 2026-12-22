@@ -37,7 +37,7 @@ const PATHS = [
   {
     icon: Layers,
     title: 'Sample builds',
-    description: 'Start from a complete, compatibility-checked example build and load it into the PC Builder.',
+    description: 'Start from a complete planning configuration with no detected hard conflicts, then review its unresolved checks.',
     to: '/builds',
     cta: 'View sample builds',
   },

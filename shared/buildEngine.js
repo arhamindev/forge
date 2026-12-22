@@ -1,3 +1,5 @@
+import { formatPartSpecs } from './catalog.js'
+
 export const BUILD_SLOTS = [
   { key: 'cpu', label: 'Processor', shortLabel: 'CPU', category: 'Processor', required: true },
   { key: 'motherboard', label: 'Motherboard', shortLabel: 'Motherboard', category: 'Motherboard', required: true },
@@ -137,7 +139,7 @@ export function categoryToSlot(category) {
 }
 
 export function extractSockets(text) {
-  const matches = String(text || '').match(/\bAM5\b|\bLGA(?:\s?\d{3,4})?\b/gi) ?? []
+  const matches = String(text || '').match(/\bAM[45]\b|\bLGA(?:\s?\d{3,4})?\b/gi) ?? []
   return [...new Set(matches.map((match) => match.replace(/\s+/g, '').toUpperCase()))]
 }
 
@@ -171,57 +173,53 @@ export function parsePart(part) {
   if (!part) return null
   if (parsedCache.has(part)) return parsedCache.get(part)
 
-  const specs = String(part.specs || '')
+  const structuredSpecs = part.specs && typeof part.specs === 'object' && !Array.isArray(part.specs)
+    ? part.specs
+    : {}
   const slot = categoryToSlot(part.category)
-  const sockets = extractSockets(specs)
+  const declaredSockets = [
+    ...(typeof structuredSpecs.socket === 'string' ? [structuredSpecs.socket] : []),
+    ...(Array.isArray(structuredSpecs.socketSupport) ? structuredSpecs.socketSupport : []),
+  ]
+  const sockets = [...new Set(declaredSockets.filter((value) => typeof value === 'string'))]
+  const canonicalFormFactor = (value) => {
+    const normalized = String(value || '').toLowerCase().replace(/[\s_-]/g, '')
+    if (normalized === 'matx' || normalized === 'microatx') return 'Micro-ATX'
+    if (normalized === 'miniitx') return 'Mini-ITX'
+    if (normalized === 'eatx') return 'E-ATX'
+    if (normalized === 'atx') return 'ATX'
+    return null
+  }
+  const supportedFormFactors = Array.isArray(structuredSpecs.supportedMotherboardFormFactors)
+    ? structuredSpecs.supportedMotherboardFormFactors.map(canonicalFormFactor).filter(Boolean)
+    : []
   const attributes = {
     slot,
     sockets,
     socket: sockets[0] ?? null,
-    formFactor: extractFormFactor(specs),
-    supportedFormFactors: [],
-    memoryType: null,
-    cpuCores: null,
-    vramGB: null,
-    ramGB: null,
-    storageGB: null,
-    watts: null,
-    radiatorMM: null,
-    coolerHeightMM: null,
-    radiatorMaxMM: null,
-  }
-
-  const ddr = specs.match(/\bDDR([45])\b/i)
-  if (slot === 'memory') {
-    attributes.ramGB = numberFrom(specs, /(\d+)\s*GB\s*kit/i)
-    attributes.memoryType = ddr ? `DDR${ddr[1]}` : null
-  }
-  if (slot === 'motherboard') {
-    attributes.memoryType = ddr ? `DDR${ddr[1]}` : attributes.socket === 'AM5' ? 'DDR5' : null
-  }
-  if (slot === 'cpu') {
-    attributes.cpuCores = numberFrom(specs, /(\d+)\s*-?\s*core/i)
-  }
-  if (slot === 'gpu') {
-    attributes.vramGB = numberFrom(specs, /(\d+)\s*GB\s*(?:demo\s*)?VRAM/i)
-  }
-  if (slot === 'storage') {
-    const match = specs.match(/(\d+(?:\.\d+)?)\s*(TB|GB)\b/i)
-    if (match) {
-      const amount = Number(match[1])
-      attributes.storageGB = match[2].toUpperCase() === 'TB' ? Math.round(amount * 1024) : amount
-    }
-  }
-  if (slot === 'psu') {
-    attributes.watts = numberFrom(specs, /([\d,]+)\s*W\b/i)
-  }
-  if (slot === 'case') {
-    attributes.supportedFormFactors = FORM_FACTOR_SUPPORT[attributes.formFactor] ?? []
-    attributes.radiatorMaxMM = numberFrom(specs, /(\d{3})\s*mm\s*radiator/i)
-  }
-  if (slot === 'cooler') {
-    attributes.radiatorMM = numberFrom(specs, /(\d{2,3})\s*mm\s*(?:demo\s*)?radiator/i)
-    attributes.coolerHeightMM = numberFrom(specs, /(\d{2,3})\s*mm\s*(?:demo\s*)?height/i)
+    formFactor: canonicalFormFactor(structuredSpecs.formFactor) ?? extractFormFactor(structuredSpecs.sourceDescription),
+    supportedFormFactors,
+    memoryType: structuredSpecs.memoryType ?? null,
+    cpuCores: structuredSpecs.cores ?? null,
+    vramGB: structuredSpecs.vramGB ?? null,
+    ramGB: structuredSpecs.capacityGB ?? null,
+    storageGB: structuredSpecs.capacityGB ?? null,
+    watts: structuredSpecs.wattageW ?? structuredSpecs.maxPowerW ?? null,
+    cpuMaxPowerW: structuredSpecs.maxPowerW ?? null,
+    radiatorMM: structuredSpecs.radiatorSizeMm ?? null,
+    coolerHeightMM: structuredSpecs.heightMm ?? null,
+    radiatorSupportMm: Array.isArray(structuredSpecs.radiatorSupportMm) ? structuredSpecs.radiatorSupportMm : [],
+    radiatorMaxMM: Array.isArray(structuredSpecs.radiatorSupportMm) && structuredSpecs.radiatorSupportMm.length
+      ? Math.max(...structuredSpecs.radiatorSupportMm)
+      : null,
+    gpuLengthMM: structuredSpecs.lengthMm ?? null,
+    gpuBoardPowerW: structuredSpecs.boardPowerW ?? null,
+    gpuRecommendedPsuW: structuredSpecs.recommendedPsuW ?? null,
+    powerConnectors: Array.isArray(structuredSpecs.powerConnectors) ? structuredSpecs.powerConnectors : [],
+    caseGpuClearanceMM: structuredSpecs.gpuClearanceMm ?? null,
+    caseCoolerClearanceMM: structuredSpecs.cpuCoolerClearanceMm ?? null,
+    casePsuClearanceMM: structuredSpecs.psuLengthClearanceMm ?? null,
+    memoryHeightMM: structuredSpecs.heightMm ?? null,
   }
 
   parsedCache.set(part, attributes)
@@ -230,6 +228,35 @@ export function parsePart(part) {
 
 function makeIssue(severity, code, title, detail, slots = []) {
   return { severity, code, title, detail, slots }
+}
+
+function specsFor(part) {
+  return part?.specs && typeof part.specs === 'object' && !Array.isArray(part.specs) ? part.specs : {}
+}
+
+function makeRule(ruleId, status, items, explanation, technicalReason, missingInformation = [], specsUsed = {}) {
+  const componentIds = items
+    .filter((entry) => entry?.id)
+    .map((entry) => entry.id)
+  const verificationStatuses = items
+    .filter((entry) => entry?.verification)
+    .map((entry) => entry.verification.status)
+  const confidence = verificationStatuses.length === 0
+    ? 'unknown'
+    : verificationStatuses.every((value) => value === 'manufacturer_source_linked')
+      ? 'manufacturer-linked-source-not-sku-validated'
+      : 'catalog-seeded-or-source-validation-required'
+  return {
+    ruleId,
+    status,
+    componentIds,
+    components: [...new Set(componentIds)],
+    confidence,
+    explanation,
+    technicalReason,
+    missingInformation,
+    specsUsed,
+  }
 }
 
 export function checkBuild(selected = {}) {
@@ -243,6 +270,7 @@ export function checkBuild(selected = {}) {
   const errors = []
   const warnings = []
   const infos = []
+  const rules = []
   const missingSlots = BUILD_SLOTS.filter((slot) => slot.required && !items[slot.key]).map((slot) => slot.key)
 
   if (missingSlots.length) {
@@ -255,89 +283,228 @@ export function checkBuild(selected = {}) {
       missingSlots,
     ))
   }
+  rules.push(makeRule(
+    'build-completeness',
+    missingSlots.length ? 'unknown' : 'compatible',
+    Object.values(items).filter(Boolean),
+    missingSlots.length
+      ? `The build is incomplete; still needed: ${missingSlots.map((key) => SLOT_BY_KEY[key].label).join(', ')}.`
+      : 'All eight required component slots are selected.',
+    missingSlots.length ? 'Required slots are not populated.' : 'Complete selection in every required slot.',
+    missingSlots.map((key) => `${SLOT_BY_KEY[key].label} selection`),
+    { missingSlots },
+  ))
 
   const cpu = parsed.cpu
   const motherboard = parsed.motherboard
   const cooler = parsed.cooler
   const memory = parsed.memory
   const pcCase = parsed.case
+  const gpu = parsed.gpu
+  const psu = parsed.psu
 
-  if (cpu?.socket && motherboard?.socket && !isSocketMatch(cpu.socket, motherboard.socket)) {
-    errors.push(makeIssue(
-      'error',
-      'cpu-motherboard-socket',
-      'Processor and motherboard sockets do not match',
-      `${items.cpu.name} lists a ${cpu.socket} socket, while ${items.motherboard.name} lists ${motherboard.socket}.`,
-      ['cpu', 'motherboard'],
-    ))
+  function pairRule(ruleId, status, leftKey, rightKey, explanation, technicalReason, missing = [], specsUsed = {}, extraKeys = []) {
+    const componentItems = [items[leftKey], items[rightKey], ...extraKeys.map((key) => items[key])]
+    const rule = makeRule(ruleId, status, componentItems, explanation, technicalReason, missing, specsUsed)
+    rules.push(rule)
+    if (status === 'incompatible') errors.push(makeIssue('error', ruleId, explanation, technicalReason, [leftKey, rightKey].filter(Boolean)))
+    if (status === 'warning') warnings.push(makeIssue('warning', ruleId, explanation, technicalReason, [leftKey, rightKey].filter(Boolean)))
+    if (status === 'unknown') {
+      const issueCode = ruleId === 'radiator-clearance' ? ruleId : (ruleId === 'memory-type' ? 'memory-type-unknown' : `${ruleId}-unknown`)
+      warnings.push(makeIssue('warning', issueCode, explanation, technicalReason, [leftKey, rightKey].filter(Boolean)))
+    }
   }
 
-  if (motherboard?.formFactor && pcCase && !pcCase.supportedFormFactors.includes(motherboard.formFactor)) {
-    errors.push(makeIssue(
-      'error',
-      'motherboard-case-form-factor',
-      'Motherboard does not fit this case',
-      `${items.motherboard.name} is ${motherboard.formFactor}, but ${items.case.name} supports ${pcCase.supportedFormFactors.join(', ') || 'an unspecified form factor'}.`,
-      ['motherboard', 'case'],
-    ))
+  if (cpu && motherboard) {
+    if (!cpu.socket || !motherboard.socket) {
+      pairRule('cpu-motherboard-socket', 'unknown', 'cpu', 'motherboard',
+        'Processor/motherboard socket compatibility is not confirmed.',
+        'One or both socket fields are missing.',
+        ['Processor socket', 'Motherboard socket'].filter((_, index) => index === 0 ? !cpu.socket : !motherboard.socket),
+        { cpuSocket: cpu.socket, motherboardSocket: motherboard.socket })
+    } else if (!isSocketMatch(cpu.socket, motherboard.socket)) {
+      pairRule('cpu-motherboard-socket', 'incompatible', 'cpu', 'motherboard',
+        'Processor and motherboard sockets do not match.',
+        `${items.cpu.name} lists ${cpu.socket}; ${items.motherboard.name} lists ${motherboard.socket}.`,
+        [], { cpuSocket: cpu.socket, motherboardSocket: motherboard.socket })
+    } else {
+      pairRule('cpu-motherboard-socket', 'compatible', 'cpu', 'motherboard',
+        'Processor and motherboard sockets match.',
+        `Both explicit socket fields are ${cpu.socket}.`, [], { cpuSocket: cpu.socket, motherboardSocket: motherboard.socket })
+    }
   }
 
-  if (cpu?.socket && cooler) {
-    if (!cooler.sockets.length) {
-      warnings.push(makeIssue(
-        'warning',
-        'cooler-socket-unknown',
-        'Cooler socket support is not listed',
-        `${items.cooler.name} does not list supported CPU sockets in its specifications.`,
-        ['cpu', 'cooler'],
-      ))
+  if (cpu && cooler) {
+    if (!cpu.socket || !cooler.sockets.length) {
+      pairRule('cooler-socket', 'unknown', 'cpu', 'cooler',
+        'CPU cooler socket support is not confirmed.',
+        'The CPU socket or cooler supported-socket list is missing.',
+        ['CPU socket', 'Cooler socketSupport'].filter((_, index) => index === 0 ? !cpu.socket : !cooler.sockets.length),
+        { cpuSocket: cpu.socket, coolerSocketSupport: cooler.sockets })
     } else if (!socketsMatch(cpu.socket, cooler.sockets)) {
-      errors.push(makeIssue(
-        'error',
-        'cooler-socket',
-        'CPU cooler does not support this processor socket',
-        `${items.cooler.name} lists ${cooler.sockets.join(', ')}, while ${items.cpu.name} uses ${cpu.socket}.`,
-        ['cpu', 'cooler'],
-      ))
+      pairRule('cooler-socket', 'incompatible', 'cpu', 'cooler',
+        'CPU cooler does not support this processor socket.',
+        `${items.cooler.name} lists ${cooler.sockets.join(', ')}; ${items.cpu.name} uses ${cpu.socket}.`,
+        [], { cpuSocket: cpu.socket, coolerSocketSupport: cooler.sockets })
+    } else {
+      pairRule('cooler-socket', 'compatible', 'cpu', 'cooler',
+        'CPU cooler lists support for this processor socket.',
+        `${items.cooler.name} includes ${cpu.socket} in its explicit socketSupport field.`,
+        [], { cpuSocket: cpu.socket, coolerSocketSupport: cooler.sockets })
     }
   }
 
-  if (memory?.memoryType && motherboard) {
-    if (motherboard.memoryType && memory.memoryType !== motherboard.memoryType) {
-      errors.push(makeIssue(
-        'error',
-        'memory-type',
-        'Memory generation does not match the motherboard',
-        `${items.memory.name} is ${memory.memoryType}, while ${items.motherboard.name} uses ${motherboard.memoryType}.`,
-        ['memory', 'motherboard'],
-      ))
-    } else if (!motherboard.memoryType) {
-      warnings.push(makeIssue(
-        'warning',
-        'memory-type-unknown',
-        'Memory generation is not confirmed for this motherboard',
-        `The specifications for ${items.motherboard.name} do not list a DDR generation. Check the board's supported memory before buying.`,
-        ['memory', 'motherboard'],
-      ))
+  if (motherboard && pcCase) {
+    if (!motherboard.formFactor || !pcCase.supportedFormFactors.length) {
+      pairRule('motherboard-case-form-factor', 'unknown', 'motherboard', 'case',
+        'Motherboard/case form-factor fit is not confirmed.',
+        'The motherboard form factor or case supportedMotherboardFormFactors field is missing.',
+        ['Motherboard formFactor', 'Case supportedMotherboardFormFactors'].filter((_, index) => index === 0 ? !motherboard.formFactor : !pcCase.supportedFormFactors.length),
+        { motherboardFormFactor: motherboard.formFactor, caseSupportedFormFactors: pcCase.supportedFormFactors })
+    } else if (!pcCase.supportedFormFactors.includes(motherboard.formFactor)) {
+      pairRule('motherboard-case-form-factor', 'incompatible', 'motherboard', 'case',
+        'Motherboard does not fit this case.',
+        `${items.motherboard.name} is ${motherboard.formFactor}; ${items.case.name} does not explicitly list it.`,
+        [], { motherboardFormFactor: motherboard.formFactor, caseSupportedFormFactors: pcCase.supportedFormFactors })
+    } else {
+      pairRule('motherboard-case-form-factor', 'compatible', 'motherboard', 'case',
+        'Motherboard form factor fits this case.',
+        `The case explicitly lists ${motherboard.formFactor}.`,
+        [], { motherboardFormFactor: motherboard.formFactor, caseSupportedFormFactors: pcCase.supportedFormFactors })
     }
   }
 
-  if (cooler?.radiatorMM && pcCase && !pcCase.radiatorMaxMM) {
-    warnings.push(makeIssue(
-      'warning',
-      'radiator-clearance',
-      'Radiator clearance is not confirmed',
-      `${items.cooler.name} uses a ${cooler.radiatorMM} mm radiator, but ${items.case.name} does not list radiator support in its specifications.`,
-      ['cooler', 'case'],
-    ))
+  if (memory && motherboard) {
+    if (!memory.memoryType || !motherboard.memoryType) {
+      pairRule('memory-type', 'unknown', 'memory', 'motherboard',
+        'Memory generation compatibility is not confirmed.',
+        'The memory or motherboard memoryType field is missing.',
+        ['Memory memoryType', 'Motherboard memoryType'].filter((_, index) => index === 0 ? !memory.memoryType : !motherboard.memoryType),
+        { memoryType: memory.memoryType, motherboardMemoryType: motherboard.memoryType })
+    } else if (memory.memoryType !== motherboard.memoryType) {
+      pairRule('memory-type', 'incompatible', 'memory', 'motherboard',
+        'Memory generation does not match the motherboard.',
+        `Memory explicitly lists ${memory.memoryType}; motherboard explicitly lists ${motherboard.memoryType}.`,
+        [], { memoryType: memory.memoryType, motherboardMemoryType: motherboard.memoryType })
+    } else {
+      pairRule('memory-type', 'compatible', 'memory', 'motherboard',
+        'Memory generation matches the motherboard.',
+        `Both explicit memoryType fields are ${memory.memoryType}.`,
+        [], { memoryType: memory.memoryType, motherboardMemoryType: motherboard.memoryType })
+    }
+  }
+
+  if (cooler && pcCase) {
+    if (cooler.radiatorMM) {
+      if (!pcCase.radiatorSupportMm.length) {
+        pairRule('radiator-clearance', 'unknown', 'cooler', 'case',
+          'Radiator clearance is not confirmed.',
+          'The cooler radiator size is listed, but the case radiatorSupportMm field is missing.',
+          ['Case radiatorSupportMm'], { coolerRadiatorSizeMm: cooler.radiatorMM, caseRadiatorSupportMm: pcCase.radiatorSupportMm })
+      } else if (!pcCase.radiatorSupportMm.includes(cooler.radiatorMM)) {
+        pairRule('radiator-clearance', 'incompatible', 'cooler', 'case',
+          'Radiator size is not explicitly supported by this case.',
+          `${items.cooler.name} uses ${cooler.radiatorMM} mm; case lists ${pcCase.radiatorSupportMm.join(', ')} mm.`,
+          [], { coolerRadiatorSizeMm: cooler.radiatorMM, caseRadiatorSupportMm: pcCase.radiatorSupportMm })
+      } else {
+        pairRule('radiator-clearance', 'compatible', 'cooler', 'case',
+          'Listed radiator size is supported by this case.',
+          `Case radiatorSupportMm explicitly includes ${cooler.radiatorMM} mm.`,
+          [], { coolerRadiatorSizeMm: cooler.radiatorMM, caseRadiatorSupportMm: pcCase.radiatorSupportMm })
+      }
+    }
+  }
+
+  if (gpu && pcCase) {
+    if (!gpu.gpuLengthMM || !pcCase.caseGpuClearanceMM) {
+      pairRule('gpu-length-clearance', 'unknown', 'gpu', 'case',
+        'GPU length clearance is not confirmed.',
+        'GPU length or case GPU-clearance fields are missing.',
+        ['GPU lengthMm', 'Case gpuClearanceMm'].filter((_, index) => index === 0 ? !gpu.gpuLengthMM : !pcCase.caseGpuClearanceMM),
+        { gpuLengthMm: gpu.gpuLengthMM, caseGpuClearanceMm: pcCase.caseGpuClearanceMM })
+    } else if (gpu.gpuLengthMM > pcCase.caseGpuClearanceMM) {
+      pairRule('gpu-length-clearance', 'incompatible', 'gpu', 'case',
+        'GPU length exceeds listed case clearance.',
+        `${gpu.gpuLengthMM} mm GPU length exceeds ${pcCase.caseGpuClearanceMM} mm case clearance.`,
+        [], { gpuLengthMm: gpu.gpuLengthMM, caseGpuClearanceMm: pcCase.caseGpuClearanceMM })
+    } else {
+      pairRule('gpu-length-clearance', 'compatible', 'gpu', 'case',
+        'GPU length is within listed case clearance.',
+        `${gpu.gpuLengthMM} mm <= ${pcCase.caseGpuClearanceMM} mm.`,
+        [], { gpuLengthMm: gpu.gpuLengthMM, caseGpuClearanceMm: pcCase.caseGpuClearanceMM })
+    }
+  }
+
+  if (cooler && pcCase && !cooler.radiatorMM) {
+    if (!cooler.coolerHeightMM || !pcCase.caseCoolerClearanceMM) {
+      pairRule('cooler-height-clearance', 'unknown', 'cooler', 'case',
+        'Air-cooler height clearance is not confirmed.',
+        'The cooler height or case CPU-cooler clearance field is missing.',
+        ['Cooler heightMm', 'Case cpuCoolerClearanceMm'].filter((_, index) => index === 0 ? !cooler.coolerHeightMM : !pcCase.caseCoolerClearanceMM),
+        { coolerHeightMm: cooler.coolerHeightMM, caseCoolerClearanceMm: pcCase.caseCoolerClearanceMM })
+    } else if (cooler.coolerHeightMM > pcCase.caseCoolerClearanceMM) {
+      pairRule('cooler-height-clearance', 'incompatible', 'cooler', 'case',
+        'Air-cooler height exceeds listed case clearance.',
+        `${cooler.coolerHeightMM} mm cooler exceeds ${pcCase.caseCoolerClearanceMM} mm clearance.`,
+        [], { coolerHeightMm: cooler.coolerHeightMM, caseCoolerClearanceMm: pcCase.caseCoolerClearanceMM })
+    } else {
+      pairRule('cooler-height-clearance', 'compatible', 'cooler', 'case',
+        'Air-cooler height is within listed case clearance.',
+        `${cooler.coolerHeightMM} mm <= ${pcCase.caseCoolerClearanceMM} mm.`,
+        [], { coolerHeightMm: cooler.coolerHeightMM, caseCoolerClearanceMm: pcCase.caseCoolerClearanceMM })
+    }
+  }
+
+  if (cpu && gpu && psu) {
+    if (cpu.cpuMaxPowerW == null || gpu.gpuBoardPowerW == null || psu.watts == null) {
+      pairRule('power-estimate', 'unknown', 'psu', 'gpu',
+        'Combined power capacity cannot be fully estimated.',
+        'CPU maxPowerW, GPU boardPowerW, and/or PSU wattage is missing.',
+        ['CPU maxPowerW', 'GPU boardPowerW', 'PSU wattageW'].filter((_, index) => [cpu.cpuMaxPowerW, gpu.gpuBoardPowerW, psu.watts][index] == null),
+        { cpuMaxPowerW: cpu.cpuMaxPowerW, gpuBoardPowerW: gpu.gpuBoardPowerW, psuWattageW: psu.watts }, ['cpu'])
+    } else {
+      const knownEstimate = cpu.cpuMaxPowerW + gpu.gpuBoardPowerW
+      if (knownEstimate > psu.watts) {
+        pairRule('power-estimate', 'incompatible', 'psu', 'gpu',
+          'Listed CPU and GPU power exceeds PSU wattage.',
+          `A partial estimate sums CPU ${cpu.cpuMaxPowerW} W + GPU ${gpu.gpuBoardPowerW} W = ${knownEstimate} W, above ${psu.watts} W; other components and transient loads are not included.`,
+          [], { cpuMaxPowerW: cpu.cpuMaxPowerW, gpuBoardPowerW: gpu.gpuBoardPowerW, psuWattageW: psu.watts, partialEstimateW: knownEstimate }, ['cpu'])
+      } else {
+        pairRule('power-estimate', 'warning', 'psu', 'gpu',
+          'A partial power estimate is within PSU wattage.',
+          `A partial estimate is ${knownEstimate} W vs ${psu.watts} W; motherboard, storage, cooling, and transient loads are not known.`,
+          ['Other component power draw', 'Transient/spike data'], { cpuMaxPowerW: cpu.cpuMaxPowerW, gpuBoardPowerW: gpu.gpuBoardPowerW, psuWattageW: psu.watts, partialEstimateW: knownEstimate }, ['cpu'])
+      }
+    }
+  }
+
+  if (gpu && psu) {
+    if (!gpu.powerConnectors.length) {
+      pairRule('gpu-psu-connectors', 'unknown', 'gpu', 'psu',
+        'GPU/PSU connector compatibility is not confirmed.',
+        'GPU powerConnectors is missing.',
+        ['GPU powerConnectors'], { gpuPowerConnectors: gpu.powerConnectors, psuConnectorData: null })
+    } else if (specsFor(items.psu).powerConnectors && Array.isArray(specsFor(items.psu).powerConnectors)) {
+      const psuConnectors = specsFor(items.psu).powerConnectors
+      const missing = gpu.powerConnectors.filter((connector) => !psuConnectors.includes(connector))
+      pairRule('gpu-psu-connectors', missing.length ? 'incompatible' : 'compatible', 'gpu', 'psu',
+        missing.length ? 'PSU does not list required GPU connectors.' : 'Listed GPU and PSU connector fields agree.',
+        missing.length ? `GPU requires ${gpu.powerConnectors.join(', ')}; PSU lists ${psuConnectors.join(', ')}.` : `GPU requires ${gpu.powerConnectors.join(', ')}; PSU explicitly lists compatible entries.`,
+        [], { gpuPowerConnectors: gpu.powerConnectors, psuPowerConnectors: psuConnectors })
+    } else {
+      pairRule('gpu-psu-connectors', 'unknown', 'gpu', 'psu',
+        'GPU/PSU connector compatibility is not confirmed.',
+        'The PSU does not list available power connector outputs.',
+        ['PSU power connector outputs'], { gpuPowerConnectors: gpu.powerConnectors, psuPowerConnectors: null })
+    }
   }
 
   if (Object.values(items).some(Boolean)) {
     infos.push(makeIssue(
       'info',
       'data-limits',
-      'Some checks are outside the listed specifications',
-      'GPU length, air-cooler height, case fan support, and component power draw are not listed, so those physical and wattage checks are not calculated.',
+      'Unsupported or incomplete checks are disclosed',
+      'GPU length, air-cooler height, BIOS compatibility, memory QVL/speed, M.2 lane sharing, RAM/cooler interference, PSU cable count, fan interference, regional revisions, and real component power draws are not established from the listed fields.',
     ))
   }
 
@@ -353,6 +520,23 @@ export function checkBuild(selected = {}) {
     storageGB: parsed.storage?.storageGB ?? 0,
     psuWatts: parsed.psu?.watts ?? 0,
   }
+  const incompatibleRules = rules.filter((rule) => rule.status === 'incompatible')
+  const unknownRules = rules.filter((rule) => rule.status === 'unknown')
+  const warningRules = rules.filter((rule) => rule.status === 'warning')
+  const noKnownConflicts = incompatibleRules.length === 0
+  const complete = missingSlots.length === 0
+  const usable = complete && noKnownConflicts
+  const skuVerificationComplete = Object.values(items)
+    .filter(Boolean)
+    .every((item) => item.verification?.status === 'sku_verified')
+  const compatible = complete && noKnownConflicts && unknownRules.length === 0 && warningRules.length === 0 && skuVerificationComplete
+  const compatibilityStatus = !complete
+    ? 'incomplete'
+    : !noKnownConflicts
+      ? 'incompatible'
+      : compatible
+        ? 'compatible'
+        : 'needs-review'
 
   return {
     items,
@@ -361,16 +545,31 @@ export function checkBuild(selected = {}) {
     errors,
     warnings,
     infos,
+    ruleResults: rules,
+    compatibilityRules: rules,
     missingSlots,
-    complete: missingSlots.length === 0,
-    compatible: errors.length === 0,
+    complete,
+    noKnownConflicts,
+    usable,
+    compatible,
+    compatibilityStatus,
+    skuVerificationComplete,
+    incompatibleRules,
+    unknownRules,
+    warningRules,
+    verification: Object.fromEntries(Object.entries(items).filter(([, item]) => item).map(([key, item]) => [key, {
+      status: item.verification?.status ?? 'unknown',
+      sourceType: item.verification?.sourceType ?? 'unknown',
+      sourceUrl: item.verification?.sourceUrl ?? null,
+      note: item.verification?.note ?? null,
+    }])),
     total,
     metrics,
   }
 }
 
 function isCandidateCompatible(slotKey, candidate, selected) {
-  return checkBuild({ ...selected, [slotKey]: candidate }).errors.length === 0
+  return checkBuild({ ...selected, [slotKey]: candidate }).noKnownConflicts
 }
 
 function cheapestCompatiblePool(parts) {
@@ -401,13 +600,13 @@ function buildBaseOptions(bySlot) {
     const cpuAttrs = parsePart(cpuPart)
     for (const boardPart of motherboard) {
       const boardAttrs = parsePart(boardPart)
-      if (!isSocketMatch(cpuAttrs.socket, boardAttrs.socket)) continue
+      if (cpuAttrs.socket && boardAttrs.socket && !isSocketMatch(cpuAttrs.socket, boardAttrs.socket)) continue
       for (const coolerPart of cooler) {
         const coolerAttrs = parsePart(coolerPart)
-        if (!socketsMatch(cpuAttrs.socket, coolerAttrs.sockets)) continue
+        if (cpuAttrs.socket && coolerAttrs.sockets.length && !socketsMatch(cpuAttrs.socket, coolerAttrs.sockets)) continue
         for (const casePart of cases) {
           const caseAttrs = parsePart(casePart)
-          if (!boardAttrs.formFactor || !caseAttrs.supportedFormFactors.includes(boardAttrs.formFactor)) continue
+          if (boardAttrs.formFactor && caseAttrs.supportedFormFactors.length && !caseAttrs.supportedFormFactors.includes(boardAttrs.formFactor)) continue
           const selected = {
             cpu: cpuPart,
             motherboard: boardPart,
@@ -518,7 +717,7 @@ export function generateRecommendations(parts, { budget, useCase } = {}) {
     return {
       builds: [],
       minimumBudget,
-      message: `A complete compatible build from the catalog starts at about ${formatUSD(minimumBudget)}. Increase the budget to see plans.`,
+      message: `A complete build with no detected hard conflicts starts at about ${formatUSD(minimumBudget)}. Increase the budget to see plans; unresolved checks may remain.`,
     }
   }
 
@@ -609,7 +808,7 @@ export function generateRecommendations(parts, { budget, useCase } = {}) {
     builds,
     minimumBudget,
     useCase: selectedUseCase,
-    message: builds.length ? null : `No complete plan fits that budget. A compatible build starts at about ${formatUSD(minimumBudget)}.`,
+    message: builds.length ? null : `No complete plan fits that budget. A build with no detected hard conflicts starts at about ${formatUSD(minimumBudget)}.`,
   }
 }
 
@@ -670,46 +869,46 @@ export function getRelatedGroups(part, parts) {
 
   if (slot === 'cpu') {
     pushGroup(
-      'Compatible motherboards',
-      `Boards listing the ${attrs.socket ?? 'same'} socket.`,
+      'Potential motherboard matches',
+      `Boards listing ${attrs.socket ?? 'matching'} socket support; source/SKU verification may remain incomplete.`,
       inCategory('Motherboard').filter((board) => isSocketMatch(attrs.socket, parsePart(board).socket)),
     )
     pushGroup(
-      'Compatible CPU coolers',
-      `Coolers listing ${attrs.socket ?? 'matching'} mounting support.`,
+      'Potential cooler matches',
+      `Coolers listing ${attrs.socket ?? 'matching'} mounting support; source/SKU verification may remain incomplete.`,
       inCategory('CPU Cooler').filter((cooler) => socketsMatch(attrs.socket, parsePart(cooler).sockets)),
     )
   }
   if (slot === 'motherboard') {
     pushGroup(
-      'Compatible processors',
-      `CPUs sharing the ${attrs.socket ?? 'same'} socket.`,
+      'Potential processor matches',
+      `CPUs listing the ${attrs.socket ?? 'same'} socket; source/SKU verification may remain incomplete.`,
       inCategory('Processor').filter((cpu) => isSocketMatch(attrs.socket, parsePart(cpu).socket)),
     )
     pushGroup(
-      'Cases that fit this board',
-      `Cases supporting the ${attrs.formFactor ?? 'same'} form factor.`,
+      'Cases listing this board form factor',
+      `Cases listing support for ${attrs.formFactor ?? 'the board form factor'}; source/SKU verification may remain incomplete.`,
       inCategory('Computer case').filter((pcCase) => parsePart(pcCase).supportedFormFactors.includes(attrs.formFactor)),
     )
   }
   if (slot === 'cooler') {
     pushGroup(
-      'Processors this cooler supports',
-      `CPUs matching ${attrs.sockets.join(', ') || 'the listed sockets'}.`,
+      'Potential processor matches',
+      `CPUs listing one of ${attrs.sockets.join(', ') || 'the cooler sockets'}; source/SKU verification may remain incomplete.`,
       inCategory('Processor').filter((cpu) => socketsMatch(parsePart(cpu).socket, attrs.sockets)),
     )
   }
   if (slot === 'case') {
     pushGroup(
-      'Motherboards that fit',
-      `Boards using ${attrs.supportedFormFactors.join(', ') || 'supported form factors'}.`,
+      'Motherboards listing this case form factor',
+      `Boards listing ${attrs.supportedFormFactors.join(', ') || 'a supported form factor'}; source/SKU verification may remain incomplete.`,
       inCategory('Motherboard').filter((board) => attrs.supportedFormFactors.includes(parsePart(board).formFactor)),
     )
   }
   if (slot === 'memory') {
     pushGroup(
-      'Motherboards with matching memory support',
-      `${attrs.memoryType ?? 'Matching'} boards in the catalog.`,
+      'Motherboards listing matching memory generation',
+      `${attrs.memoryType ?? 'Matching'} board memory type; source/SKU verification may remain incomplete.`,
       inCategory('Motherboard').filter((board) => parsePart(board).memoryType === attrs.memoryType),
     )
   }

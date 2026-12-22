@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { SLOT_BY_KEY, formatUSD, getSlotForPart, parsePrice } from '@shared/buildEngine.js'
+import { formatPartSpecs } from '@shared/catalog.js'
 import { useCart } from '../context/CartContext.jsx'
 import PartVisual from './PartVisual.jsx'
 import ConfirmDialog from './ConfirmDialog.jsx'
@@ -164,7 +165,7 @@ export default function CartDrawer() {
                   <div className="cart-drawer-line__info">
                     <span className="cart-drawer-line__kind">{line.part.category} · Single component</span>
                     <h3><Link to={`/products/part/${line.part.id}`} onClick={handleClose}>{line.part.name}</Link></h3>
-                    <p className="cart-drawer-line__specs">{line.part.specs}</p>
+                    <p className="cart-drawer-line__specs">{formatPartSpecs(line.part)}</p>
                     <span className="cart-drawer-line__unit">{formatUSD(line.unitPrice)} each</span>
                     <div className="cart-drawer-line__controls">
                       <div className="cart-drawer-qty" role="group" aria-label={`Quantity for ${line.part.name}`}>
@@ -228,7 +229,7 @@ export default function CartDrawer() {
                   </ul>
                   <div className="cart-drawer-build__foot">
                     <span className="cart-drawer-build__note">
-                      <CheckCircle2 size={14} aria-hidden="true" /> Added as one complete, compatibility-checked build package
+                      <CheckCircle2 size={14} aria-hidden="true" /> Complete build added; review compatibility warnings before checkout
                     </span>
                     <div className="cart-drawer-build__actions">
                       <strong>{formatUSD(line.total)}</strong>

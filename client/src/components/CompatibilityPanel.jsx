@@ -9,19 +9,19 @@ const severityIcon = {
 }
 
 export default function CompatibilityPanel({ evaluation, showSummary = true, heading = 'Compatibility check', onSlotClick }) {
-  const { issues, errors, warnings, infos, missingSlots, complete, compatible, total, items } = evaluation
+  const { issues, errors, warnings, infos, missingSlots, complete, compatible, noKnownConflicts, compatibilityStatus, ruleResults, total, items } = evaluation
   const filledCount = BUILD_SLOTS.filter((slot) => Boolean(items[slot.key])).length
 
   let statusLabel = 'Incomplete build'
   let statusTone = 'neutral'
-  if (!compatible) {
-    statusLabel = 'Needs attention'
+  if (!noKnownConflicts) {
+    statusLabel = 'Known incompatibility'
     statusTone = 'error'
-  } else if (warnings.length > 0) {
-    statusLabel = complete ? 'Compatible with warnings' : 'Warnings found'
+  } else if (compatibilityStatus === 'needs-review') {
+    statusLabel = 'Needs verification'
     statusTone = 'warn'
-  } else if (complete) {
-    statusLabel = 'Complete & compatible'
+  } else if (complete && compatible) {
+    statusLabel = 'Complete & verified'
     statusTone = 'ok'
   }
 
@@ -79,10 +79,26 @@ export default function CompatibilityPanel({ evaluation, showSummary = true, hea
         </ul>
       )}
 
-      {complete && compatible && warnings.length === 0 && (
+      {ruleResults.length > 0 && (
+        <details className="compat-panel__rules">
+          <summary>Detailed rule results and evidence</summary>
+          <ul>
+            {ruleResults.map((rule) => (
+              <li key={rule.ruleId}>
+                <strong>{rule.ruleId}: {rule.status}</strong>
+                <p>{rule.explanation} {rule.technicalReason}</p>
+                <p>Evidence: {rule.confidence}</p>
+                {rule.missingInformation.length > 0 && <p>Missing: {rule.missingInformation.join(', ')}</p>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {complete && compatible && (
         <p className="compat-panel__ok">
           <CheckCircle2 size={17} aria-hidden="true" />
-          Every part FORGE can check lines up.
+          All required checks are complete and the selected component sources are SKU-verified.
         </p>
       )}
 

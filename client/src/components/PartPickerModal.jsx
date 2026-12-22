@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Search, TriangleAlert, X } from 'lucide-react'
 import { SLOT_BY_KEY, checkBuild, formatUSD, getSlotForPart, parsePrice } from '@shared/buildEngine.js'
+import { formatPartSpecs } from '@shared/catalog.js'
 import { getPartsSync } from '../services/catalog.js'
 import { manufacturerOf } from '../lib/catalogMeta.js'
 import { useBuild } from '../context/BuildContext.jsx'
@@ -63,7 +64,7 @@ export default function PartPickerModal({ slot, onClose, onSelected }) {
     const parts = getPartsSync().filter((part) => getSlotForPart(part) === slot)
     const normalized = query.trim().toLowerCase()
     const filtered = normalized
-      ? parts.filter((part) => [part.name, part.specs, manufacturerOf(part), part.category]
+      ? parts.filter((part) => [part.name, formatPartSpecs(part), manufacturerOf(part), part.category]
         .some((field) => String(field || '').toLowerCase().includes(normalized)))
       : parts
 
@@ -143,7 +144,7 @@ export default function PartPickerModal({ slot, onClose, onSelected }) {
                     <span>{part.category}</span>
                   </div>
                   <h3>{part.name}</h3>
-                  <p>{part.specs}</p>
+                  <p>{formatPartSpecs(part)}</p>
                   {hasError ? (
                     <p className="picker__flag picker__flag--error">
                       <TriangleAlert size={13} aria-hidden="true" />

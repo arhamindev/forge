@@ -1,25 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { HttpError, readJsonBody, sendJson } from '../middleware/http.js'
 import { publicUser, validateDelivery } from '../services/authService.js'
 import { requireUser } from './authController.js'
 import { BUILD_SLOTS, checkBuild, getSlotForPart, parsePrice } from '../../../shared/buildEngine.js'
+import { listProducts } from '../services/catalogRepository.js'
 
-const CATALOG_PATH = fileURLToPath(new URL('../../../client/src/data/parts.json', import.meta.url))
 const MAX_LINES = 40
 const MAX_QTY = 10
 const PAYMENT_METHODS = ['pay_on_delivery']
-
-let catalogCache = null
-function loadCatalog() {
-  if (!catalogCache) {
-    const parsed = JSON.parse(readFileSync(CATALOG_PATH, 'utf8'))
-    const parts = Array.isArray(parsed) ? parsed : parsed?.parts ?? []
-    catalogCache = new Map(parts.map((part) => [part.id, part]))
-  }
-  return catalogCache
-}
 
 function textOr(value, fallback, maxLength) {
   const text = typeof value === 'string' ? value.trim() : ''
@@ -46,7 +34,7 @@ function resolvePartLine(raw, catalog) {
   }
 }
 
-function resolveBuildLine(raw, catalog) {
+function resolveBuildLine(raw, catalog, acknowledgeCompatibilityReview) {
   if (!Array.isArray(raw?.partIds) || raw.partIds.length !== BUILD_SLOTS.length) {
     throw new HttpError(400, 'invalid_build', 'A complete PC build in your cart is missing parts. Return to the PC Builder, fix it, and add it again.')
   }
@@ -57,8 +45,11 @@ function resolveBuildLine(raw, catalog) {
     selected[getSlotForPart(part)] = part
   }
   const result = checkBuild(selected)
-  if (!result.complete || !result.compatible) {
+  if (!result.complete || !result.noKnownConflicts) {
     throw new HttpError(400, 'invalid_build', 'A complete PC build in your cart has missing or incompatible parts. Return to the PC Builder, fix it, and add it again.')
+  }
+  if (result.compatibilityStatus !== 'compatible' && !acknowledgeCompatibilityReview) {
+    throw new HttpError(400, 'compatibility_review_required', 'Review and acknowledge the catalog compatibility warnings before placing this build order.')
   }
   const parts = BUILD_SLOTS.map((slot) => {
     const part = selected[slot.key]
@@ -72,10 +63,11 @@ function resolveBuildLine(raw, catalog) {
     parts,
     qty: 1,
     total: parts.reduce((sum, part) => sum + part.price, 0),
+    compatibilityStatus: result.compatibilityStatus,
   }
 }
 
-function resolveItems(rawItems, catalog) {
+function resolveItems(rawItems, catalog, { acknowledgeCompatibilityReview = false } = {}) {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new HttpError(400, 'empty_cart', 'Your cart is empty. Add a component or a complete build before checking out.')
   }
@@ -83,7 +75,7 @@ function resolveItems(rawItems, catalog) {
     throw new HttpError(400, 'invalid_cart', 'Your cart has too many separate lines for one order.')
   }
   const items = rawItems.map((raw) => {
-    if (raw?.kind === 'build') return resolveBuildLine(raw, catalog)
+    if (raw?.kind === 'build') return resolveBuildLine(raw, catalog, acknowledgeCompatibilityReview)
     if (raw?.kind === 'part') return resolvePartLine(raw, catalog)
     throw new HttpError(400, 'invalid_cart', 'Your cart contains an unrecognized item. Remove it and try again.')
   })
@@ -110,15 +102,20 @@ export function publicOrder(order) {
   }
 }
 
-export async function handleCreateOrder(req, res, { store }) {
+export async function handleCreateOrder(req, res, { store, dbPool }) {
   const { user } = requireUser(req, store)
+  if (!dbPool) throw new HttpError(503, 'catalog_unavailable', 'The FORGE catalog is unavailable right now.')
   const body = await readJsonBody(req)
   const paymentMethod = body?.paymentMethod === undefined ? 'pay_on_delivery' : body.paymentMethod
   if (!PAYMENT_METHODS.includes(paymentMethod)) {
     throw new HttpError(400, 'invalid_payment_method', 'Choose an available payment method.')
   }
   const delivery = validateDelivery(body?.delivery)
-  const { items, itemCount, subtotal } = resolveItems(body?.items, loadCatalog())
+  const products = await listProducts(dbPool)
+  const catalog = new Map(products.map((part) => [part.id, part]))
+  const { items, itemCount, subtotal } = resolveItems(body?.items, catalog, {
+    acknowledgeCompatibilityReview: body?.acknowledgeCompatibilityReview === true,
+  })
 
   const order = {
     id: randomUUID(),

@@ -2,10 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { formatUSD } from '../shared/buildEngine.js'
+import { generateRecommendations } from '../shared/buildEngine.js'
+import { getCatalogProducts } from '../shared/catalog.js'
 import { buildLocalAgentReply } from '../server/src/services/localAgent.js'
 
-const PARTS = JSON.parse(readFileSync(new URL('../client/src/data/parts.json', import.meta.url), 'utf8'))
+const PARTS = getCatalogProducts(JSON.parse(readFileSync(new URL('../client/src/data/parts.json', import.meta.url), 'utf8')))
 const byId = new Map(PARTS.map((part) => [part.id, part]))
+const cheapestBudget = generateRecommendations(PARTS, { budget: 0, useCase: 'gaming' }).minimumBudget
+const part = (id) => byId.get(id)
 const SLOT_FOR_CATEGORY = {
   Processor: 'cpu',
   Motherboard: 'motherboard',
@@ -26,7 +30,7 @@ function buildContext(ids, page = { page: 'builder', pageLabel: 'PC Builder' }) 
 }
 
 function ask(content, context = { page: { page: 'home', pageLabel: 'Home' }, build: { items: [] } }) {
-  return buildLocalAgentReply({ messages: [{ role: 'user', content }], context })
+  return buildLocalAgentReply({ messages: [{ role: 'user', content }], context }, { parts: PARTS })
 }
 
 test('empty and filled build reviews report errors, missing slots, and limits', () => {
@@ -37,8 +41,10 @@ test('empty and filled build reviews report errors, missing slots, and limits', 
 
   const complete = ask('Review my current build', buildContext(['cpu-02', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']))
   assert.match(complete.reply, /8\/8 slots filled/)
-  assert.ok(complete.reply.includes(formatUSD(762)))
-  assert.match(complete.reply, /no blocking errors/i)
+  const completeTotal = ['cpu-02', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']
+    .reduce((sum, id) => sum + Number(part(id).price), 0)
+  assert.ok(complete.reply.includes(formatUSD(completeTotal)))
+  assert.match(complete.reply, /no known blocking conflicts/i)
   assert.match(complete.reply, /All eight required slots/)
   assert.match(complete.reply, /GPU length/i)
   assert.ok(complete.actions.some((action) => action.to === '/games'))
@@ -75,12 +81,12 @@ test('budget replies are engine-backed and handle below-minimum and cheapest que
   assert.ok(plan.actions.every((action) => action.to.startsWith('/')))
 
   const tooLow = ask('What can I build with a $300 gaming PC?')
-  assert.match(tooLow.reply, /\$562/)
-  assert.ok(tooLow.actions.some((action) => action.to === '/budget?budget=562&use=gaming'))
+  assert.ok(tooLow.reply.includes(formatUSD(cheapestBudget)))
+  assert.ok(tooLow.actions.some((action) => action.to === `/budget?budget=${cheapestBudget}&use=gaming`))
 
   const cheapest = ask('What is the cheapest compatible build?')
-  assert.match(cheapest.reply, /\$562/)
-  assert.match(cheapest.reply, /Ember 4-Core 4100/)
+  assert.ok(cheapest.reply.includes(formatUSD(cheapestBudget)))
+  assert.ok(PARTS.some((item) => item.category === 'Processor' && cheapest.reply.includes(item.name)))
   assert.match(cheapest.reply, /planning estimates/i)
 
   const generalFallback = ask('What can I build with a $1,200 budget?')
@@ -91,9 +97,9 @@ test('budget replies are engine-backed and handle below-minimum and cheapest que
 test('catalog searches filter by category, price cap, and socket without pretending to be budget plans', () => {
   const cpus = ask('Show processors under $200')
   assert.match(cpus.reply, /Processors in the catalog under \$200/)
-  assert.match(cpus.reply, /Ember 4-Core 4100/)
-  assert.match(cpus.reply, /Ember 8-Core 8300/)
-  assert.doesNotMatch(cpus.reply, /Ember 10-Core 10400/)
+  assert.ok(cpus.reply.includes(part('cpu-01').name))
+  assert.ok(cpus.reply.includes(part('cpu-03').name))
+  assert.ok(!cpus.reply.includes(part('cpu-04').name))
   assert.doesNotMatch(cpus.reply, /Budget plans for/)
   assert.ok(cpus.actions.some((action) => action.to === '/products/category/processors'))
 
@@ -104,7 +110,7 @@ test('catalog searches filter by category, price cap, and socket without pretend
 
   const none = ask('Show graphics cards under $50')
   assert.match(none.reply, /could not find/i)
-  assert.match(none.reply, /\$179/)
+  assert.ok(none.reply.includes(formatUSD(Math.min(...PARTS.filter((item) => item.category === 'Graphics card').map((item) => item.price)))))
 
   const overview = ask('What components do you have?')
   assert.match(overview.reply, /80 parts across 8 categories/)
@@ -112,38 +118,41 @@ test('catalog searches filter by category, price cap, and socket without pretend
 })
 
 test('part questions report compatibility against the saved build and list compatible alternatives', () => {
-  const compatible = ask('Is Ember 8-Core 8300 compatible with my build?', buildContext(['cpu-01', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']))
-  assert.match(compatible.reply, /Ember 8-Core 8300/)
-  assert.match(compatible.reply, /would replace Ember 4-Core 4100/)
+  const cpu = part('cpu-02')
+  const compatible = ask(`Is ${cpu.name} compatible with my build?`, buildContext(['cpu-01', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']))
+  assert.ok(compatible.reply.includes(cpu.name))
+  assert.ok(compatible.reply.includes(`would replace ${part('cpu-01').name}`))
   assert.match(compatible.reply, /no conflicts found/i)
-  assert.ok(compatible.actions.some((action) => action.to === '/products/part/cpu-03'))
+  assert.ok(compatible.actions.some((action) => action.to === `/products/part/${cpu.id}`))
 
-  const mismatch = ask('Is Ember 8-Core 8300 compatible with my build?', buildContext(['cpu-01', 'motherboard-09']))
+  const mismatch = ask(`Is ${cpu.name} compatible with my build?`, buildContext(['cpu-01', 'motherboard-09']))
   assert.match(mismatch.reply, /does not match|sockets do not match/i)
 
-  const related = ask('Show me compatible parts for Ember 8-Core 8300')
-  assert.match(related.reply, /compatible with Ember 8-Core 8300/)
-  assert.match(related.reply, /Compatible motherboards/)
-  assert.match(related.reply, /Compatible CPU coolers/)
-  assert.doesNotMatch(related.reply, /Signal Frost 120/)
+  const related = ask(`Show me compatible parts for ${cpu.name}`)
+  assert.ok(related.reply.includes(`Potential matches for ${cpu.name}`))
+  assert.match(related.reply, /Potential motherboard matches/)
+  assert.match(related.reply, /Potential cooler matches/)
+  assert.match(related.reply, /not SKU-verified/i)
   assert.doesNotMatch(related.reply, /More processor options/)
 })
 
 test('profile replies separate illustrative targets from verified requirements and compare builds', () => {
   const profile = ask('Tell me about Video Editing Workstation')
   assert.match(profile.reply, /Planning targets, not published system requirements/i)
-  assert.match(profile.reply, /32 GB minimum \/ 64 GB recommended/)
+  const videoProfile = JSON.parse(readFileSync(new URL('../client/src/data/games.json', import.meta.url), 'utf8')).find((item) => item.id === 'video-editing')
+  assert.ok(profile.reply.includes(`${videoProfile.minimum.ramGB} GB minimum / ${videoProfile.recommended.ramGB} GB recommended`))
   assert.match(profile.reply, /planning budget for this profile is \$1,800/)
   assert.ok(profile.actions.some((action) => action.to === '/games/video-editing'))
   assert.ok(profile.actions.some((action) => action.to === '/budget?budget=1800&use=video-editing'))
 
   const compared = ask('Tell me about Video Editing Workstation', buildContext(['cpu-03', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']))
   assert.match(compared.reply, /Against your current build/)
-  assert.match(compared.reply, /Memory: you have 16 GB vs 32 GB min \/ 64 GB rec, below minimum/)
+  assert.ok(compared.reply.includes(`Memory: you have 16 GB vs ${videoProfile.minimum.ramGB} GB min / ${videoProfile.recommended.ramGB} GB rec`))
 
   const all = ask('Which profiles does my build meet?', buildContext(['cpu-03', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']))
-  assert.match(all.reply, /Competitive Shooter/)
-  assert.match(all.reply, /Below minimum in at least one metric/)
+  const profiles = JSON.parse(readFileSync(new URL('../client/src/data/games.json', import.meta.url), 'utf8'))
+  assert.ok(all.reply.includes(profiles.find((item) => item.id === 'competitive-shooter').name))
+  assert.match(all.reply, /Meets minimum or recommended targets:/)
   assert.match(all.reply, /not verified system requirements/i)
 
   const empty = ask('What games can my PC run?')
@@ -178,7 +187,7 @@ test('page context drives plan comparison, sample builds, page overviews, and up
 
   const upgrades = ask('Find compatible upgrades in the catalog', buildContext(['cpu-03', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']))
   assert.match(upgrades.reply, /Next compatible upgrades/)
-  assert.match(upgrades.reply, /Processor: Ember 8-Core 8300 → Ember 10-Core 10400/)
+  assert.match(upgrades.reply, new RegExp(`Processor: ${part('cpu-03').name} →`))
   assert.match(upgrades.reply, /planning estimates/i)
 
   const overview = ask('Where am I?', { page: { page: 'budget', pageLabel: 'Budget finder' }, build: { items: [] } })

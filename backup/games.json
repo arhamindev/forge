@@ -1,0 +1,222 @@
+[
+  {
+    "id": "competitive-shooter",
+    "name": "Counter-Strike 2",
+    "kind": "Game",
+    "genre": "Competitive shooter",
+    "summary": "Competitive tactical shooter focused on high frame rates and responsive gameplay.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 2,
+      "ramGB": 8,
+      "storageGB": 85
+    },
+    "recommended": {
+      "cpuCores": 6,
+      "gpuVramGB": 4,
+      "ramGB": 16,
+      "storageGB": 85
+    },
+    "planningBudget": 750,
+    "useCase": "gaming",
+    "notes": "Simplified FORGE planning estimates. Valve's published minimum requirements should be checked separately."
+  },
+  {
+    "id": "open-world-adventure",
+    "name": "Cyberpunk 2077",
+    "kind": "Game",
+    "genre": "Open-world action RPG",
+    "summary": "A demanding open-world game with detailed environments and advanced graphics.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 6,
+      "ramGB": 12,
+      "storageGB": 70
+    },
+    "recommended": {
+      "cpuCores": 8,
+      "gpuVramGB": 8,
+      "ramGB": 16,
+      "storageGB": 70
+    },
+    "planningBudget": 1300,
+    "useCase": "gaming",
+    "notes": "Based on simplified planning estimates. Requirements vary by graphics settings and ray tracing."
+  },
+  {
+    "id": "strategy-simulation",
+    "name": "Baldur's Gate 3",
+    "kind": "Game",
+    "genre": "Role-playing / strategy",
+    "summary": "A large-scale role-playing game with detailed environments and complex encounters.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 4,
+      "ramGB": 8,
+      "storageGB": 150
+    },
+    "recommended": {
+      "cpuCores": 6,
+      "gpuVramGB": 8,
+      "ramGB": 16,
+      "storageGB": 150
+    },
+    "planningBudget": 1400,
+    "useCase": "gaming",
+    "notes": "Simplified planning estimates based on published system requirements."
+  },
+  {
+    "id": "video-editing",
+    "name": "Adobe Premiere Pro",
+    "kind": "Software",
+    "genre": "Video editing / post-production",
+    "summary": "For multi-track timelines, high-resolution footage, and video exports.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 4,
+      "ramGB": 8,
+      "storageGB": 512
+    },
+    "recommended": {
+      "cpuCores": 8,
+      "gpuVramGB": 8,
+      "ramGB": 32,
+      "storageGB": 1024
+    },
+    "planningBudget": 1800,
+    "useCase": "video-editing",
+    "notes": "Simplified FORGE estimates. Adobe requirements vary by version and media resolution."
+  },
+  {
+    "id": "motion-graphics",
+    "name": "Adobe After Effects",
+    "kind": "Software",
+    "genre": "Motion graphics / visual effects",
+    "summary": "For animation, visual effects, compositing, and motion design.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 4,
+      "ramGB": 16,
+      "storageGB": 512
+    },
+    "recommended": {
+      "cpuCores": 8,
+      "gpuVramGB": 8,
+      "ramGB": 32,
+      "storageGB": 1024
+    },
+    "planningBudget": 1600,
+    "useCase": "motion-graphics",
+    "notes": "FORGE planning estimates, not official Adobe system requirements."
+  },
+  {
+    "id": "graphic-design",
+    "name": "Adobe Photoshop",
+    "kind": "Software",
+    "genre": "Graphic design / image editing",
+    "summary": "For layered compositions, image manipulation, and professional design work.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 2,
+      "ramGB": 8,
+      "storageGB": 256
+    },
+    "recommended": {
+      "cpuCores": 6,
+      "gpuVramGB": 4,
+      "ramGB": 16,
+      "storageGB": 512
+    },
+    "planningBudget": 1100,
+    "useCase": "graphic-design",
+    "notes": "FORGE planning estimates, not official Adobe system requirements."
+  },
+  {
+    "id": "photo-editing",
+    "name": "DaVinci Resolve",
+    "kind": "Software",
+    "genre": "Color grading / video post-production",
+    "summary": "For professional color grading, editing, and visual post-production.",
+    "minimum": {
+      "cpuCores": 6,
+      "gpuVramGB": 4,
+      "ramGB": 16,
+      "storageGB": 512
+    },
+    "recommended": {
+      "cpuCores": 8,
+      "gpuVramGB": 8,
+      "ramGB": 32,
+      "storageGB": 1024
+    },
+    "planningBudget": 1500,
+    "useCase": "video-editing",
+    "notes": "FORGE planning estimates. Actual requirements vary by operating system and workload."
+  },
+  {
+    "id": "3d-cad",
+    "name": "Blender",
+    "kind": "Software",
+    "genre": "3D modeling / rendering",
+    "summary": "For 3D modeling, animation, simulations, and GPU-accelerated rendering.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 4,
+      "ramGB": 16,
+      "storageGB": 512
+    },
+    "recommended": {
+      "cpuCores": 8,
+      "gpuVramGB": 8,
+      "ramGB": 32,
+      "storageGB": 1024
+    },
+    "planningBudget": 2000,
+    "useCase": "3d-modeling",
+    "notes": "FORGE planning estimates, not official Blender hardware requirements."
+  },
+  {
+    "id": "audio-production",
+    "name": "FL Studio",
+    "kind": "Software",
+    "genre": "Music / audio production",
+    "summary": "For music production, virtual instruments, recording, and audio mixing.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 2,
+      "ramGB": 8,
+      "storageGB": 512
+    },
+    "recommended": {
+      "cpuCores": 8,
+      "gpuVramGB": 4,
+      "ramGB": 16,
+      "storageGB": 1024
+    },
+    "planningBudget": 1000,
+    "useCase": "audio-production",
+    "notes": "FORGE planning estimates. Audio workloads depend heavily on plugins and project complexity."
+  },
+  {
+    "id": "software-development",
+    "name": "Visual Studio",
+    "kind": "Software",
+    "genre": "Software development",
+    "summary": "For application development, compiling projects, debugging, and running development tools.",
+    "minimum": {
+      "cpuCores": 4,
+      "gpuVramGB": 2,
+      "ramGB": 16,
+      "storageGB": 512
+    },
+    "recommended": {
+      "cpuCores": 8,
+      "gpuVramGB": 4,
+      "ramGB": 32,
+      "storageGB": 1024
+    },
+    "planningBudget": 1200,
+    "useCase": "software-development",
+    "notes": "FORGE planning estimates, not official Microsoft system requirements."
+  }
+]

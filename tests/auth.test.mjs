@@ -1,9 +1,12 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createForgeServer } from '../server/src/server.js'
+import { getCatalogProducts } from '../shared/catalog.js'
+import { createCatalogPool } from './helpers/catalogPool.mjs'
 
 const tempDirs = []
 after(() => {
@@ -17,7 +20,7 @@ function makeDataDir() {
 }
 
 async function startServer(dataDir) {
-  const server = createForgeServer({ env: { FORGE_DATA_DIR: dataDir } })
+  const server = createForgeServer({ env: { FORGE_DATA_DIR: dataDir }, dbPool: createCatalogPool(CATALOG) })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', resolve)
@@ -42,6 +45,10 @@ const VALID_USER = {
 }
 
 const CHEAPEST_BUILD = ['cpu-02', 'motherboard-02', 'cooler-02', 'memory-01', 'gpu-02', 'storage-02', 'psu-02', 'case-02']
+const CATALOG = JSON.parse(readFileSync(new URL('../client/src/data/parts.json', import.meta.url), 'utf8'))
+const PARTS = getCatalogProducts(CATALOG)
+const PARTS_BY_ID = new Map(PARTS.map((part) => [part.id, part]))
+const cheapestBuildTotal = CHEAPEST_BUILD.reduce((sum, id) => sum + Number(PARTS_BY_ID.get(id).price), 0)
 
 function postJson(url, body, headers = {}) {
   return fetch(url, {
@@ -174,6 +181,14 @@ test('orders require an account, recompute prices, and keep gift delivery separa
       areaCode: 'M5V',
       address: '88 Harbor Street, Unit 9, Toronto, ON',
     }
+    const unacknowledgedBuild = await postJson(
+      `${base}/api/orders`,
+      { items: [{ kind: 'build', partIds: CHEAPEST_BUILD }], delivery: giftDelivery },
+      auth,
+    )
+    assert.equal(unacknowledgedBuild.status, 400)
+    assert.equal((await unacknowledgedBuild.json()).error.code, 'compatibility_review_required')
+
     const giftOrder = await postJson(
       `${base}/api/orders`,
       {
@@ -183,6 +198,7 @@ test('orders require an account, recompute prices, and keep gift delivery separa
         ],
         delivery: giftDelivery,
         paymentMethod: 'pay_on_delivery',
+        acknowledgeCompatibilityReview: true,
       },
       auth,
     )
@@ -190,8 +206,8 @@ test('orders require an account, recompute prices, and keep gift delivery separa
     const giftBody = await giftOrder.json()
     assert.match(giftBody.order.ref, /^FRG-[A-F0-9]{8}$/)
     assert.equal(giftBody.order.itemCount, 3)
-    assert.equal(giftBody.order.subtotal, 79 * 2 + 762)
-    assert.equal(giftBody.order.items[0].unitPrice, 79)
+    assert.equal(giftBody.order.subtotal, Number(PARTS_BY_ID.get('cpu-01').price) * 2 + cheapestBuildTotal)
+    assert.equal(giftBody.order.items[0].unitPrice, Number(PARTS_BY_ID.get('cpu-01').price))
     assert.equal(giftBody.order.items[1].parts.length, 8)
     assert.deepEqual(giftBody.order.delivery, giftDelivery)
     assert.equal(giftBody.order.paymentMethod, 'pay_on_delivery')

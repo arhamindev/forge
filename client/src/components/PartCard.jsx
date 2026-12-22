@@ -1,6 +1,7 @@
 import { ArrowUpRight, Check, ShoppingCart } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { getSlotForPart } from '@shared/buildEngine.js'
+import { formatUSD, getSlotForPart, parsePrice } from '@shared/buildEngine.js'
+import { formatPartSpecs } from '@shared/catalog.js'
 import { manufacturerOf } from '../lib/catalogMeta.js'
 import { useBuild } from '../context/BuildContext.jsx'
 import { useCart } from '../context/CartContext.jsx'
@@ -45,11 +46,11 @@ export default function PartCard({ product, compact = false }) {
           <span>{manufacturerOf(product) || 'FORGE'}</span>
         </div>
         <h3><Link to={detailPath}>{product.name}</Link></h3>
-        <p className="part-card__spec">{product.specs || 'Specifications not listed.'}</p>
+        <p className="part-card__spec">{formatPartSpecs(product) || 'Specifications not listed.'}</p>
         <div className="part-card__foot">
           <div className="part-card__price">
             <span>Price</span>
-            <strong>{product.price}</strong>
+            <strong>{formatUSD(parsePrice(product.price))}</strong>
           </div>
           <div className="part-card__actions">
             <button

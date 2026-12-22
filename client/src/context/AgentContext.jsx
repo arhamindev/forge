@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useBuild } from './BuildContext.jsx'
+import { formatPartSpecs } from '@shared/catalog.js'
 import { fetchAgentStatus, requestAgentReply } from '../services/agent.js'
 
 const HISTORY_KEY = 'forge.agent.history.v1'
@@ -32,11 +33,13 @@ function buildContextSummary(evaluation) {
         name: part.name,
         category: part.category,
         price: part.price,
-        specs: part.specs,
+        specs: formatPartSpecs(part),
       })),
     total: evaluation.total,
     complete: evaluation.complete,
     compatible: evaluation.compatible,
+    compatibilityStatus: evaluation.compatibilityStatus,
+    noKnownConflicts: evaluation.noKnownConflicts,
     missingSlots: evaluation.missingSlots,
     metrics: evaluation.metrics,
     issues: evaluation.issues.map((issue) => ({

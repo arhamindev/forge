@@ -1,12 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { BUILD_SLOTS, checkBuild, parsePrice } from '@shared/buildEngine.js'
-import { getPartsSync } from '../services/catalog.js'
+import { useCatalog } from './CatalogContext.jsx'
 
 const STORAGE_KEY = 'forge.cart.v1'
 const MAX_PART_QTY = 10
 const CartContext = createContext(null)
-
-const partsById = new Map(getPartsSync().map((part) => [part.id, part]))
 
 function clampQty(value) {
   const numeric = Math.floor(Number(value))
@@ -14,7 +12,7 @@ function clampQty(value) {
   return Math.min(MAX_PART_QTY, numeric)
 }
 
-function buildEntryFromSource(source) {
+function buildEntryFromSource(source, partsById) {
   if (!source) return null
   const rawIds = Array.isArray(source.partIds)
     ? source.partIds
@@ -30,7 +28,8 @@ function buildEntryFromSource(source) {
     selected[slot.key] = part
   }
   if (Object.keys(selected).length !== BUILD_SLOTS.length) return null
-  if (!checkBuild(selected).complete) return null
+  const evaluation = checkBuild(selected)
+  if (!evaluation.usable) return null
   const partIds = BUILD_SLOTS.map((slot) => selected[slot.key].id)
   return {
     id: `build:${partIds.join('|')}`,
@@ -40,10 +39,11 @@ function buildEntryFromSource(source) {
     useCaseLabel: typeof source.useCaseLabel === 'string' && source.useCaseLabel.trim() ? source.useCaseLabel.trim() : 'Custom build',
     strategyName: typeof source.strategyName === 'string' && source.strategyName.trim() ? source.strategyName.trim() : 'FORGE configuration',
     budget: Number.isFinite(Number(source.budget)) && Number(source.budget) > 0 ? Math.round(Number(source.budget)) : null,
+    compatibilityStatus: evaluation.compatibilityStatus,
   }
 }
 
-function normalizeEntries(input) {
+function normalizeEntries(input, partsById) {
   if (!Array.isArray(input)) return []
   const result = []
   const seen = new Set()
@@ -58,7 +58,7 @@ function normalizeEntries(input) {
       continue
     }
     if (raw.kind === 'build') {
-      const entry = buildEntryFromSource(raw)
+      const entry = buildEntryFromSource(raw, partsById)
       if (!entry || seen.has(entry.id)) continue
       seen.add(entry.id)
       result.push(entry)
@@ -71,23 +71,34 @@ function readStoredCart() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return []
-    return normalizeEntries(JSON.parse(raw))
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
   } catch {
     return []
   }
 }
 
 export function CartProvider({ children }) {
-  const [entries, setEntries] = useState(readStoredCart)
+  const { products, status } = useCatalog()
+  const partsById = useMemo(() => new Map(products.map((part) => [part.id, part])), [products])
+  const [entries, setEntries] = useState([])
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
+  const [hydrated, setHydrated] = useState(false)
 
   useEffect(() => {
+    if (status !== 'ready') return
+    setEntries(normalizeEntries(readStoredCart(), partsById))
+    setHydrated(true)
+  }, [status, partsById])
+
+  useEffect(() => {
+    if (!hydrated) return
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
     } catch {
       // Local storage can be unavailable in private or restricted browser contexts.
     }
-  }, [entries])
+  }, [entries, hydrated])
 
   const addPartToCart = useCallback((part, amount = 1) => {
     if (!part || !partsById.has(part.id)) return { status: 'invalid' }
@@ -105,17 +116,17 @@ export function CartProvider({ children }) {
       return [...current, { id, kind: 'part', partId: part.id, qty: increment }]
     })
     return { status, id }
-  }, [])
+  }, [partsById])
 
   const addBuildToCart = useCallback((source) => {
-    const entry = buildEntryFromSource(source)
+    const entry = buildEntryFromSource(source, partsById)
     if (!entry) return { status: 'incomplete' }
     setEntries((current) => {
       if (current.some((item) => item.id === entry.id)) return current
       return [...current, entry]
     })
     return { status: 'added', id: entry.id }
-  }, [])
+  }, [partsById])
 
   const updateQty = useCallback((id, qty) => {
     const numeric = Math.floor(Number(qty))
@@ -143,8 +154,16 @@ export function CartProvider({ children }) {
       return { ...entry, part, unitPrice, total: unitPrice * entry.qty }
     }
     const parts = entry.partIds.map((partId) => partsById.get(partId)).filter(Boolean)
-    return { ...entry, parts, total: parts.reduce((sum, part) => sum + parsePrice(part.price), 0) }
-  }).filter(Boolean), [entries])
+    const selected = Object.fromEntries(parts.map((part) => [BUILD_SLOTS.find((slot) => slot.category === part.category)?.key, part]))
+    const evaluation = checkBuild(selected)
+    return {
+      ...entry,
+      parts,
+      compatibilityStatus: evaluation.compatibilityStatus,
+      compatibilityIssues: evaluation.issues,
+      total: parts.reduce((sum, part) => sum + parsePrice(part.price), 0),
+    }
+  }).filter(Boolean), [entries, partsById])
 
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + line.total, 0), [lines])
   const itemCount = useMemo(
@@ -158,6 +177,7 @@ export function CartProvider({ children }) {
     itemCount,
     subtotal,
     isDrawerOpen,
+    hydrated,
     addPartToCart,
     addBuildToCart,
     updateQty,
@@ -167,10 +187,10 @@ export function CartProvider({ children }) {
     closeDrawer,
     partQuantity: (partId) => entries.find((entry) => entry.kind === 'part' && entry.partId === partId)?.qty ?? 0,
     isBuildInCart: (source) => {
-      const entry = buildEntryFromSource(source)
+      const entry = buildEntryFromSource(source, partsById)
       return Boolean(entry && entries.some((item) => item.id === entry.id))
     },
-  }), [entries, lines, itemCount, subtotal, isDrawerOpen, addPartToCart, addBuildToCart, updateQty, removeEntry, clearCart, openDrawer, closeDrawer])
+  }), [entries, lines, itemCount, subtotal, isDrawerOpen, hydrated, addPartToCart, addBuildToCart, updateQty, removeEntry, clearCart, openDrawer, closeDrawer, partsById])
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>
 }

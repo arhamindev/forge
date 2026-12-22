@@ -1,10 +1,13 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createForgeServer } from '../server/src/server.js'
 import { startServer as startAppServer } from '../server/src/app.js'
+import { createCatalogPool } from './helpers/catalogPool.mjs'
+
+const CATALOG = JSON.parse(readFileSync(new URL('../client/src/data/parts.json', import.meta.url), 'utf8'))
 
 const savedApiKey = process.env.AI_API_KEY
 delete process.env.AI_API_KEY
@@ -13,7 +16,7 @@ after(() => {
 })
 
 async function startServer(options = {}) {
-  const server = createForgeServer(options)
+  const server = createForgeServer({ dbPool: createCatalogPool(CATALOG), ...options })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', resolve)
@@ -183,6 +186,7 @@ test('startup verifies PostgreSQL before listening', async () => {
   const server = await startAppServer({
     env: { PORT: 0, HOST: '127.0.0.1' },
     dbPoolFactory: () => dbPool,
+    migrationRunner: async (pool) => assert.equal(pool, dbPool),
   })
   try {
     assert.equal(queryCount, 1)
@@ -208,6 +212,7 @@ test('startup verifies PostgreSQL before listening', async () => {
 
 test('startup does not listen when PostgreSQL verification fails', async () => {
   let endCount = 0
+  let migrationCount = 0
   const dbPool = {
     on() {},
     async query() {
@@ -221,11 +226,48 @@ test('startup does not listen when PostgreSQL verification fails', async () => {
   const error = await startAppServer({
     env: { PORT: 0, HOST: '127.0.0.1' },
     dbPoolFactory: () => dbPool,
+    migrationRunner: async () => { migrationCount += 1 },
   }).then(
     () => assert.fail('startup should reject when PostgreSQL is unavailable'),
     (startupError) => startupError,
   )
   assert.match(error.message, /PostgreSQL connection check failed/)
+  assert.equal(endCount, 1)
+  assert.equal(migrationCount, 0)
+})
+
+test('startup runs migrations after connection verification and rejects before listening on failure', async () => {
+  const migrationError = new Error('migration failed')
+  const steps = []
+  let endCount = 0
+  const dbPool = {
+    on() {},
+    async query(sql) {
+      assert.equal(sql, 'SELECT 1')
+      steps.push('connectivity')
+      return { rows: [] }
+    },
+    async end() {
+      endCount += 1
+    },
+  }
+
+  const error = await startAppServer({
+    env: { PORT: 0, HOST: '127.0.0.1' },
+    dbPoolFactory: () => dbPool,
+    migrationRunner: async (pool) => {
+      assert.equal(pool, dbPool)
+      steps.push('migrations')
+      throw migrationError
+    },
+  }).then(
+    () => assert.fail('startup should reject when migrations fail'),
+    (startupError) => startupError,
+  )
+
+  assert.deepEqual(steps, ['connectivity', 'migrations'])
+  assert.match(error.message, /PostgreSQL migrations failed/)
+  assert.equal(error.cause, migrationError)
   assert.equal(endCount, 1)
 })
 
@@ -248,6 +290,7 @@ test('shutdown during pending PostgreSQL startup waits and closes the pool once'
   const startup = startAppServer({
     env: { PORT: 0, HOST: '127.0.0.1' },
     dbPoolFactory: () => dbPool,
+    migrationRunner: async () => [],
     signal: controller.signal,
   }).then(
     () => assert.fail('startup should cancel after a shutdown signal'),

@@ -6,18 +6,18 @@ import {
   categoryToSlot,
   checkBuild,
   evaluateSuitability,
-  extractSockets,
   formatCapacity,
   formatUSD,
+  extractSockets,
   generateRecommendations,
   getRelatedGroups,
   parsePart,
   parsePrice,
   resolveRecommendationUseCase,
 } from '../../../shared/buildEngine.js'
+import { formatPartSpecs } from '../../../shared/catalog.js'
 
 const dataUrl = (file) => new URL(`../../../client/src/data/${file}`, import.meta.url)
-const PARTS = JSON.parse(readFileSync(dataUrl('parts.json'), 'utf8'))
 const PROFILES = JSON.parse(readFileSync(dataUrl('games.json'), 'utf8'))
 
 const CATEGORY_META = [
@@ -101,26 +101,25 @@ function makeResult(reply, { actions = [], suggestions, page } = {}) {
 }
 
 function partLine(part) {
-  return `${part.name}: ${part.price} (${part.specs})`
+  return `${part.name}: ${formatUSD(parsePrice(part.price))} (${formatPartSpecs(part)})`
 }
 
-function findPartMentioned(text) {
+function findPartMentioned(text, parts) {
   const lower = String(text || '').toLowerCase()
   if (!lower) return null
-  const byId = PARTS.find((part) => new RegExp(`\\b${part.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower))
+  const byId = parts.find((part) => new RegExp(`\\b${part.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower))
   if (byId) return byId
-  const sortedByNameLength = [...PARTS].sort((left, right) => right.name.length - left.name.length)
+  const sortedByNameLength = [...parts].sort((left, right) => right.name.length - left.name.length)
   return sortedByNameLength.find((part) => lower.includes(part.name.toLowerCase())) ?? null
 }
 
-function selectedFromBuildContext(context) {
+function selectedFromBuildContext(context, parts) {
   const items = context?.build?.items
   const selected = {}
   if (!Array.isArray(items)) return selected
   for (const item of items) {
     if (!item || typeof item !== 'object') continue
-    const catalogPart = item.id ? PARTS.find((part) => part.id === item.id) : null
-    const part = catalogPart ?? (item.name && item.category ? item : null)
+    const part = item.id ? parts.find((candidate) => candidate.id === item.id) : null
     if (!part) continue
     const slot = item.slot && SLOT_BY_KEY[item.slot] ? item.slot : categoryToSlot(part.category)
     if (slot) selected[slot] = part
@@ -164,8 +163,8 @@ function formatStatus(status) {
   }
 }
 
-function reviewBuild(context, page) {
-  const selected = selectedFromBuildContext(context)
+function reviewBuild(context, page, parts) {
+  const selected = selectedFromBuildContext(context, parts)
   const evaluation = checkBuild(selected)
   const filled = BUILD_SLOTS.filter((slot) => Boolean(evaluation.items[slot.key]))
   if (!filled.length) {
@@ -179,7 +178,7 @@ function reviewBuild(context, page) {
           { label: 'Browse components', to: '/products' },
           { label: 'Plan by budget', to: '/budget' },
         ],
-        suggestions: ['Recommend parts for a $1,200 gaming PC', 'What is the cheapest compatible build?', 'Explain which compatibility checks FORGE runs'],
+        suggestions: ['Recommend parts for a $1,200 gaming PC', 'What is the lowest-priced build with no known conflicts?', 'Explain which compatibility checks FORGE runs'],
       },
     )
   }
@@ -189,13 +188,16 @@ function reviewBuild(context, page) {
     lines.push('', 'Compatibility errors to resolve:')
     for (const issue of evaluation.errors) lines.push(`• ${issue.title}: ${issue.detail}`)
   } else {
-    lines.push('', 'Compatibility: no blocking errors in the checks FORGE can run.')
+    lines.push('', 'Compatibility: no known blocking conflicts in the checks FORGE can run.')
   }
 
   const extraWarnings = evaluation.warnings.filter((issue) => issue.code !== 'missing-parts')
   if (extraWarnings.length) {
     lines.push('', 'Warnings:')
     for (const issue of extraWarnings) lines.push(`• ${issue.title}: ${issue.detail}`)
+  }
+  if (evaluation.compatibilityStatus === 'needs-review') {
+    lines.push('', 'Verification: some checks remain unknown or warning-only, and the catalog is not SKU-verified. Confirm the manufacturer specifications before purchase.')
   }
 
   if (evaluation.missingSlots.length) {
@@ -273,15 +275,15 @@ function buyingChecklist(page) {
   )
 }
 
-function explainPart(part, context, page) {
+function explainPart(part, context, page, parts) {
   const attrs = parsePart(part)
-  const selected = selectedFromBuildContext(context)
+  const selected = selectedFromBuildContext(context, parts)
   const slot = categoryToSlot(part.category)
   const existing = slot ? selected[slot] : null
   const hasOtherParts = Object.values(selected).some((item) => item && item.id !== part.id)
   const lines = [
-    `${part.name}: ${part.price} · ${part.category} · catalog part ${part.id}.`,
-    `Specs: ${part.specs}.`,
+    `${part.name}: ${formatUSD(parsePrice(part.price))} · ${part.category} · catalog part ${part.id}.`,
+    `Specs: ${formatPartSpecs(part)}.`,
   ]
 
   if (hasOtherParts && slot) {
@@ -305,11 +307,11 @@ function explainPart(part, context, page) {
     lines.push('', 'Your saved build does not have other parts to check this against yet. Add it in the PC Builder to see compatibility results.')
   }
 
-  const related = getRelatedGroups(part, PARTS)
+  const related = getRelatedGroups(part, parts)
   const relatedLine = related
-    .filter((group) => group.title.startsWith('Compatible') || group.title.startsWith('Cases') || group.title.startsWith('Motherboards with') || group.title.startsWith('Processors this'))
+    .filter((group) => !group.title.startsWith('More '))
     .slice(0, 2)
-    .map((group) => `${group.title}: ${group.items.slice(0, 3).map((item) => `${item.name} (${item.price})`).join(', ')}`)
+    .map((group) => `${group.title}: ${group.items.slice(0, 3).map((item) => `${item.name} (${formatUSD(parsePrice(item.price))})`).join(', ')}`)
     .join('\n')
 
   if (relatedLine) lines.push('', `Related options:\n${relatedLine}`)
@@ -321,23 +323,23 @@ function explainPart(part, context, page) {
       { label: 'Open part page', to: `/products/part/${part.id}` },
       { label: 'Open PC Builder', to: '/builder' },
     ],
-    suggestions: [`Show me compatible parts for ${part.name}`, 'Review my current build', 'What should I check before buying?'],
+    suggestions: [`Show potential matches for ${part.name}`, 'Review my current build', 'What should I check before buying?'],
   })
 }
 
-function budgetAdvice(text, context, page) {
+function budgetAdvice(text, context, page, parts) {
   const explicitBudget = parseBudgetAmount(text)
   const pageBudget = context?.page?.budget
   const budget = explicitBudget ?? (page?.page === 'budget' && Number(pageBudget) >= 100 ? Math.round(Number(pageBudget)) : null)
   const cheapestQuery = /\b(cheapest|minimum|lowest|least expensive)\b/i.test(text)
 
   if (cheapestQuery && !explicitBudget) {
-    const minimumResult = generateRecommendations(PARTS, { budget: 0, useCase: 'general' })
+    const minimumResult = generateRecommendations(parts, { budget: 0, useCase: 'general' })
     const minimumBudget = minimumResult.minimumBudget
-    const atMinimum = minimumBudget ? generateRecommendations(PARTS, { budget: minimumBudget, useCase: 'general' }) : null
+    const atMinimum = minimumBudget ? generateRecommendations(parts, { budget: minimumBudget, useCase: 'general' }) : null
     const plan = atMinimum?.builds?.[atMinimum.builds.length - 1] ?? null
     const lines = [
-      `The cheapest complete, compatible build from the FORGE catalog starts at ${formatUSD(minimumBudget)}.`,
+      `The lowest-priced complete build with no detected hard conflicts starts at ${formatUSD(minimumBudget)}.`,
       'It uses the lowest-priced parts that pass the socket, cooler, form-factor, and memory checks.',
     ]
     if (plan) {
@@ -377,7 +379,7 @@ function budgetAdvice(text, context, page) {
           { label: 'Plan by budget', to: '/budget' },
           { label: 'Open PC Builder', to: '/builder' },
         ],
-        suggestions: ['What can I build with a $1,200 budget?', 'What is the cheapest compatible build?', 'What can I build for video editing?'],
+        suggestions: ['What can I build with a $1,200 budget?', 'What is the lowest-priced build with no known conflicts?', 'What can I build for video editing?'],
       },
     )
   }
@@ -386,7 +388,7 @@ function budgetAdvice(text, context, page) {
   const pageUse = page?.page === 'budget' && RECOMMENDATION_USE_CASES.some((item) => item.id === page.useCase) ? page.useCase : null
   const useCase = resolveRecommendationUseCase(detectedUse ?? pageUse ?? 'general')
   const useCaseId = useCase.id
-  const result = generateRecommendations(PARTS, { budget, useCase: useCaseId })
+  const result = generateRecommendations(parts, { budget, useCase: useCaseId })
   const lines = []
 
   if (!result.builds.length) {
@@ -399,7 +401,7 @@ function budgetAdvice(text, context, page) {
         { label: `Try ${formatUSD(recommended)}`, to: `/budget?budget=${recommended}&use=${useCaseId}` },
         { label: 'Open Budget finder', to: '/budget' },
       ],
-      suggestions: [`What can I build with a ${formatUSD(recommended)} budget?`, 'What is the cheapest compatible build?', 'Review my current build'],
+      suggestions: [`What can I build with a ${formatUSD(recommended)} budget?`, 'What is the lowest-priced build with no known conflicts?', 'Review my current build'],
     })
   }
 
@@ -415,7 +417,7 @@ function budgetAdvice(text, context, page) {
   }
   lines.push(
     '',
-    `Each plan is complete and passes the compatibility checks. A compatible base starts at ${formatUSD(result.minimumBudget)}. Prices are planning estimates.`,
+    `Each plan is complete and has no detected hard conflicts. Unknown checks and unverified catalog sources remain; a base starts at ${formatUSD(result.minimumBudget)}. Prices are planning estimates.`,
   )
 
   return makeResult(lines.join('\n'), {
@@ -446,9 +448,9 @@ const PROFILE_ALIASES = {
   '3d-cad': ['3d modeling', '3d modelling', '3d cad', 'cad workstation', 'cad'],
 }
 
-function findProfileMentioned(text) {
+function findProfileMentioned(text, profiles = PROFILES) {
   const lower = String(text || '').toLowerCase()
-  return PROFILES.find((profile) => (
+  return profiles.find((profile) => (
     lower.includes(profile.name.toLowerCase())
     || lower.includes(profile.id.replace(/-/g, ' '))
     || lower.includes(profile.genre.toLowerCase())
@@ -456,7 +458,7 @@ function findProfileMentioned(text) {
   )) ?? null
 }
 
-function describeProfileMatch(profile, selected) {
+function describeProfileMatch(profile, selected, parts) {
   const lines = [
     `${profile.name} (${profile.kind} · ${profile.genre}): ${profile.summary}`,
     'Planning targets, not published system requirements:',
@@ -477,19 +479,19 @@ function describeProfileMatch(profile, selected) {
       lines.push(`• ${row.label}: you have ${value} vs ${minimum} min / ${recommended} rec, ${formatStatus(row.status)}`)
     }
   } else {
-    const minimumResult = generateRecommendations(PARTS, { budget: 0, useCase: 'general' })
-    lines.push('', `Your saved build is empty, so there is nothing to compare yet. A complete compatible build in the catalog starts at ${formatUSD(minimumResult.minimumBudget)}; the planning budget for this profile is ${formatUSD(profile.planningBudget)}.`)
+    const minimumResult = generateRecommendations(parts, { budget: 0, useCase: 'general' })
+    lines.push('', `Your saved build is empty, so there is nothing to compare yet. A complete build with no detected hard conflicts starts at ${formatUSD(minimumResult.minimumBudget)}; the planning budget for this profile is ${formatUSD(profile.planningBudget)}.`)
   }
   lines.push('', 'Suitability compares four metrics only; it is an estimate from planning targets, not a verified benchmark.')
   return lines.join('\n')
 }
 
-function profileAdvice(text, context, page) {
-  const selected = selectedFromBuildContext(context)
-  const matched = findProfileMentioned(text) ?? (page?.page === 'game-detail' ? PROFILES.find((profile) => profile.id === context?.page?.profileId) : null)
+function profileAdvice(text, context, page, parts, profiles) {
+  const selected = selectedFromBuildContext(context, parts)
+  const matched = findProfileMentioned(text, profiles) ?? (page?.page === 'game-detail' ? profiles.find((profile) => profile.id === context?.page?.profileId) : null)
 
   if (matched) {
-    return makeResult(describeProfileMatch(matched, selected), {
+    return makeResult(describeProfileMatch(matched, selected, parts), {
       page,
       actions: [
         { label: `Open ${matched.name}`, to: `/games/${matched.id}` },
@@ -500,7 +502,7 @@ function profileAdvice(text, context, page) {
   }
 
   if (selected && Object.keys(selected).length) {
-    const results = PROFILES.map((profile) => ({ profile, suitability: evaluateSuitability(selected, profile) }))
+    const results = profiles.map((profile) => ({ profile, suitability: evaluateSuitability(selected, profile) }))
     const strong = results.filter((entry) => ['meets-recommended', 'meets-minimum'].includes(entry.suitability.overall))
     const weak = results.filter((entry) => entry.suitability.overall === 'below-minimum')
     const incomplete = results.filter((entry) => ['incomplete', 'no-build'].includes(entry.suitability.overall))
@@ -528,8 +530,8 @@ function profileAdvice(text, context, page) {
   }
 
   const lines = [
-    `FORGE includes ${PROFILES.length} profiles for games and software (minimum and recommended planning targets):`,
-    ...PROFILES.map((profile) => `• ${profile.name} (${profile.kind}): planning budget around ${formatUSD(profile.planningBudget)}`),
+    `FORGE includes ${profiles.length} profiles for games and software (minimum and recommended planning targets):`,
+    ...profiles.map((profile) => `• ${profile.name} (${profile.kind}): planning budget around ${formatUSD(profile.planningBudget)}`),
     '',
     'These are planning targets, not published system requirements. Add parts in the PC Builder to compare your build against them, or open a profile for details.',
   ]
@@ -543,17 +545,19 @@ function profileAdvice(text, context, page) {
   })
 }
 
-function catalogAdvice(text, context, page) {
+function catalogAdvice(text, context, page, parts) {
   const lower = String(text || '').toLowerCase()
   const meta = CATEGORY_META.find((item) => item.pattern.test(lower))
   const cap = parseBudgetAmount(text)
   const socketMention = extractSockets(text)[0] ?? null
 
   if (!meta) {
-    const lines = ['The FORGE catalog has 80 parts across 8 categories:']
+    const categories = [...new Set(parts.map((part) => part.category))]
+    const lines = [`The FORGE catalog has ${parts.length} parts across ${categories.length} categories:`]
     for (const item of CATEGORY_META) {
-      const group = PARTS.filter((part) => part.category === item.category).sort((left, right) => parsePrice(left.price) - parsePrice(right.price))
-      lines.push(`• ${item.name}: ${group.length} parts, ${group[0].price} to ${group[group.length - 1].price}`)
+      const group = parts.filter((part) => part.category === item.category).sort((left, right) => parsePrice(left.price) - parsePrice(right.price))
+      if (!group.length) continue
+      lines.push(`• ${item.name}: ${group.length} parts, ${formatUSD(parsePrice(group[0].price))} to ${formatUSD(parsePrice(group[group.length - 1].price))}`)
     }
     lines.push('', 'Tell me a category and an optional limit, for example “graphics cards under $350”, or open the Components page to search and filter all of them.')
     return makeResult(lines.join('\n'), {
@@ -566,12 +570,12 @@ function catalogAdvice(text, context, page) {
     })
   }
 
-  let pool = PARTS.filter((part) => part.category === meta.category)
+  let pool = parts.filter((part) => part.category === meta.category)
   if (socketMention) {
     if (meta.category === 'Motherboard' || meta.category === 'Processor') {
-      pool = pool.filter((part) => extractSockets(part.specs).some((socket) => socket === socketMention))
+      pool = pool.filter((part) => parsePart(part).sockets.some((socket) => socket === socketMention))
     } else if (meta.category === 'CPU Cooler') {
-      pool = pool.filter((part) => extractSockets(part.specs).some((socket) => socket === socketMention))
+      pool = pool.filter((part) => parsePart(part).sockets.some((socket) => socket === socketMention))
     }
   }
   if (cap) pool = pool.filter((part) => parsePrice(part.price) <= cap)
@@ -579,7 +583,7 @@ function catalogAdvice(text, context, page) {
   pool = [...pool].sort((left, right) => (wantsPremium ? parsePrice(right.price) - parsePrice(left.price) : parsePrice(left.price) - parsePrice(right.price)))
 
   if (!pool.length) {
-    const allInCategory = PARTS.filter((part) => part.category === meta.category)
+    const allInCategory = parts.filter((part) => part.category === meta.category)
     const lowest = [...allInCategory].sort((left, right) => parsePrice(left.price) - parsePrice(right.price))[0]
     return makeResult(
       `I could not find ${meta.name.toLowerCase()} matching ${[cap ? `a ${formatUSD(cap)} cap` : null, socketMention ? `${socketMention} support` : null].filter(Boolean).join(' and ')} in the catalog. The cheapest ${meta.short} listed is ${partLine(lowest)}.`,
@@ -615,7 +619,7 @@ function catalogAdvice(text, context, page) {
   })
 }
 
-function planComparison(text, context, page) {
+function planComparison(text, context, page, parts) {
   const pageBudget = Number(page?.budget)
   const budget = parseBudgetAmount(text) ?? (Number.isFinite(pageBudget) && pageBudget >= 100 ? Math.round(pageBudget) : null)
   if (!budget) return null
@@ -623,7 +627,7 @@ function planComparison(text, context, page) {
   const pageUse = RECOMMENDATION_USE_CASES.some((item) => item.id === page.useCase) ? page.useCase : null
   const useCase = resolveRecommendationUseCase(detectedUse ?? pageUse ?? 'general')
   const useCaseId = useCase.id
-  const result = generateRecommendations(PARTS, { budget, useCase: useCaseId })
+  const result = generateRecommendations(parts, { budget, useCase: useCaseId })
   if (!result.builds.length) return null
   const explanatory = {
     value: 'Best value spends at most 90% of the budget and keeps a small reserve.',
@@ -649,8 +653,8 @@ function planComparison(text, context, page) {
   })
 }
 
-function upgradeAdvice(context, page) {
-  const selected = selectedFromBuildContext(context)
+function upgradeAdvice(context, page, parts) {
+  const selected = selectedFromBuildContext(context, parts)
   const filled = BUILD_SLOTS.filter((slot) => Boolean(selected[slot.key]))
   if (!filled.length) {
     return makeResult(
@@ -658,7 +662,7 @@ function upgradeAdvice(context, page) {
       {
         page,
         actions: [{ label: 'Open PC Builder', to: '/builder' }, { label: 'Plan by budget', to: '/budget' }],
-        suggestions: ['Recommend parts for a $1,200 gaming PC', 'What is the cheapest compatible build?', 'Explain which compatibility checks FORGE runs'],
+        suggestions: ['Recommend parts for a $1,200 gaming PC', 'What is the lowest-priced build with no known conflicts?', 'Explain which compatibility checks FORGE runs'],
       },
     )
   }
@@ -667,7 +671,7 @@ function upgradeAdvice(context, page) {
   for (const slot of filled) {
     const current = selected[slot.key]
     const currentPrice = parsePrice(current.price)
-    const candidates = PARTS
+    const candidates = parts
       .filter((part) => part.category === current.category && part.id !== current.id && parsePrice(part.price) > currentPrice)
       .sort((left, right) => parsePrice(left.price) - parsePrice(right.price))
     const upgrade = candidates.find((candidate) => checkBuild({ ...selected, [slot.key]: candidate }).errors.length === 0)
@@ -688,7 +692,7 @@ function upgradeAdvice(context, page) {
   const lines = ['Next compatible upgrades for your saved build (each was checked against the rest of your parts):']
   for (const entry of suggestionsList.slice(0, 5)) {
     const delta = parsePrice(entry.upgrade.price) - parsePrice(entry.current.price)
-    lines.push(`• ${entry.slot.label}: ${entry.current.name} → ${entry.upgrade.name} (${entry.upgrade.price}, +${formatUSD(delta)}). ${entry.upgrade.specs}`)
+    lines.push(`• ${entry.slot.label}: ${entry.current.name} → ${entry.upgrade.name} (${formatUSD(parsePrice(entry.upgrade.price))}, +${formatUSD(delta)}). ${formatPartSpecs(entry.upgrade)}`)
   }
   lines.push('', 'Prices are planning estimates. Any slot not listed has no higher-priced compatible part available. Physical and power checks are still not calculated.')
   return makeResult(lines.join('\n'), {
@@ -711,7 +715,7 @@ function sampleBuildsAdvice(text, context, page) {
       : `The ${samples.length} sample builds on this page, generated from the FORGE catalog:`,
     ...pool.map((sample) => `• ${sample.label}: ${formatUSD(sample.budget)} target, estimated total ${formatUSD(sample.total)} (${sample.useCase})`),
     '',
-    'Each sample is a complete, compatibility-checked plan with estimated prices. Open one from the Sample builds page to load it into the PC Builder, or generate fresh options in the Budget finder.',
+    'Each sample is complete and has no detected hard conflicts, but unknown checks and unverified catalog sources remain. Open one from the Sample builds page to load it into the PC Builder, or generate fresh options in the Budget finder.',
   ]
   return makeResult(lines.join('\n'), {
     page,
@@ -723,14 +727,14 @@ function sampleBuildsAdvice(text, context, page) {
   })
 }
 
-function pageOverview(context, page) {
+function pageOverview(context, page, profiles = PROFILES) {
   const pageId = page?.page
   const pageLabel = page?.pageLabel ?? 'FORGE'
   const map = {
     home: ['You are on the FORGE home page. From here you can open the PC Builder, browse the component catalog, plan by budget, check games & software profiles, view sample builds, or review your cart.', [{ label: 'Start your build', to: '/builder' }, { label: 'Browse components', to: '/products' }, { label: 'Plan by budget', to: '/budget' }]],
-    builder: ['You are in the PC Builder. Pick one part per slot, use Change to swap parts with compatibility flags, and watch the right-hand panel for errors, warnings, and missing slots. Your build saves in this browser automatically, and a complete compatible build can be added to your cart as one PC package.', [{ label: 'Open Budget finder', to: '/budget' }, { label: 'Browse components', to: '/products' }]],
-    budget: ['You are on the Budget finder. Enter a budget and pick what you will use the PC for. Compatible plans update live and refresh whenever either choice changes. You can load a plan into the PC Builder or add it to your cart.', [{ label: 'Open PC Builder', to: '/builder' }, { label: 'Sample builds', to: '/builds' }]],
-    games: [`You are on Games & software. The ${PROFILES.length} profiles are planning targets covering games and specific software workloads; open one to compare its targets with your saved build or see a matching budget plan.`, [{ label: 'Open PC Builder', to: '/builder' }]],
+    builder: ['You are in the PC Builder. Pick one part per slot, use Change to swap parts with compatibility flags, and watch the right-hand panel for errors, warnings, unknown checks, and missing slots. Your build saves in this browser automatically. A complete build with no known hard conflicts can be added to your cart, but review unresolved checks before purchase.', [{ label: 'Open Budget finder', to: '/budget' }, { label: 'Browse components', to: '/products' }]],
+    budget: ['You are on the Budget finder. Enter a budget and pick what you will use the PC for. Planning configurations update live and refresh whenever either choice changes. Review unresolved compatibility checks before purchase. You can load a plan into the PC Builder or add it to your cart.', [{ label: 'Open PC Builder', to: '/builder' }, { label: 'Sample builds', to: '/builds' }]],
+    games: [`You are on Games & software. The ${profiles.length} profiles are planning targets covering games and specific software workloads; open one to compare its targets with your saved build or see a matching budget plan.`, [{ label: 'Open PC Builder', to: '/builder' }]],
     'game-detail': ['You are viewing a Games & software profile. The comparison uses four build metrics against planning targets; it is an estimate, not a verified benchmark.', [{ label: 'Games & software', to: '/games' }, { label: 'Open PC Builder', to: '/builder' }]],
     'part-detail': ['You are viewing a component detail page. You can check its specifications, see how it fits your current build, and add it to your cart or add or replace it in your build from here.', [{ label: 'Open PC Builder', to: '/builder' }, { label: 'Browse components', to: '/products' }]],
     catalog: ['You are browsing the component catalog. Use the category links, search box, filters, and sort control to narrow down parts, then add them to your build or cart.', [{ label: 'Open PC Builder', to: '/builder' }, { label: 'Plan by budget', to: '/budget' }]],
@@ -744,7 +748,7 @@ function pageOverview(context, page) {
   })
 }
 
-export function buildLocalAgentReply(payload = {}) {
+export function buildLocalAgentReply(payload = {}, { parts = [], profiles = PROFILES } = {}) {
   const messages = Array.isArray(payload.messages) ? payload.messages : []
   const lastUser = [...messages].reverse().find((message) => message?.role === 'user' && typeof message.content === 'string')
   const text = safeText(lastUser?.content, 1200)
@@ -797,24 +801,24 @@ export function buildLocalAgentReply(payload = {}) {
     return explainRules(page)
   }
 
-  const mentionedPart = findPartMentioned(text)
-  const pagePart = page?.page === 'part-detail' && page.productId ? PARTS.find((part) => part.id === page.productId) : null
+  const mentionedPart = findPartMentioned(text, parts)
+  const pagePart = page?.page === 'part-detail' && page.productId ? parts.find((part) => part.id === page.productId) : null
   const relatedPart = mentionedPart ?? pagePart
   if (relatedPart && /\b(compatible parts?|parts compatible|similar parts?|alternatives?|related parts?|similar options?)\b/i.test(lower)) {
     const attrs = parsePart(relatedPart)
-    const related = getRelatedGroups(relatedPart, PARTS)
+    const related = getRelatedGroups(relatedPart, parts)
     const wantsCompatible = /\b(compatible|compatibility)\b/i.test(lower)
-    const compatibleGroups = related.filter((group) => !group.title.startsWith('More '))
-    const groups = (wantsCompatible && compatibleGroups.length ? compatibleGroups : related).slice(0, 3)
+    const potentialGroups = related.filter((group) => !group.title.startsWith('More '))
+    const groups = (wantsCompatible && potentialGroups.length ? potentialGroups : related).slice(0, 3)
     const lines = [
       wantsCompatible
-        ? `Parts compatible with ${relatedPart.name} (${attrs.socket ?? attrs.memoryType ?? relatedPart.category}) by FORGE’s socket, form-factor, and memory rules:`
+        ? `Potential matches for ${relatedPart.name} (${attrs.socket ?? attrs.memoryType ?? relatedPart.category}) based on listed socket, form-factor, or memory fields (not SKU-verified):`
         : `Parts related to ${relatedPart.name} (${attrs.socket ?? attrs.memoryType ?? relatedPart.category}):`,
     ]
     for (const group of groups) {
       lines.push('', `${group.title}: ${group.reason}`, ...group.items.slice(0, 4).map((part) => `• ${partLine(part)}`))
     }
-    lines.push('', 'Related groups come from socket, form factor, memory generation, or shared category. Physical clearance and power draw are not checked.')
+    lines.push('', 'These candidate groups match listed fields only; manufacturer/SKU validation, physical clearance, and full power draw may remain unknown.')
     return makeResult(lines.join('\n'), {
       page,
       actions: [
@@ -830,13 +834,13 @@ export function buildLocalAgentReply(payload = {}) {
 
   if (partQuestion && !/\b(budget|build me|recommend.*(pc|build)|pc under|build for \$|under \$)\b/i.test(lower)) {
     const part = mentionedPart ?? pagePart
-    return explainPart(part, context, page)
+    return explainPart(part, context, page, parts)
   }
 
   const categoryMention = CATEGORY_META.some((item) => item.pattern.test(lower))
   const fullBuildWords = /\b(build|builds|pc|computer|setup|rig|budget|plan|plans|how much|what can i build)\b/i.test(lower)
   const explicitAmount = parseBudgetAmount(text)
-  const profileMentioned = findProfileMentioned(text)
+  const profileMentioned = findProfileMentioned(text, profiles)
   const profileOnlyQuestion = profileMentioned && explicitAmount === null && !/\b(budget|cheapest|plans?|minimum)\b/i.test(lower)
   const hasBudgetIntent = !profileOnlyQuestion && (
     (explicitAmount !== null && (!categoryMention || fullBuildWords))
@@ -845,10 +849,10 @@ export function buildLocalAgentReply(payload = {}) {
   if (hasBudgetIntent) {
     const isComparison = /\b(which|compare|tradeoff|trade-off|difference|vs|versus|best for)\b/i.test(lower) && /\b(plans?|options?|builds?|these)\b/i.test(lower) && parseBudgetAmount(text) === null
     if (isComparison) {
-      const comparison = planComparison(text, context, page)
+      const comparison = planComparison(text, context, page, parts)
       if (comparison) return comparison
     }
-    return budgetAdvice(text, context, page)
+    return budgetAdvice(text, context, page, parts)
   }
 
   if (page?.page === 'sample-builds' && /\b(sample|samples|these builds?|which build|difference between)\b/i.test(lower)) {
@@ -862,21 +866,21 @@ export function buildLocalAgentReply(payload = {}) {
 
   if (profileQuestion) {
     if (!profileMentioned && /\b(suitability estimates?|how.*suitab|verified requirements?)\b/i.test(lower)) return explainRules(page)
-    return profileAdvice(text, context, page)
+    return profileAdvice(text, context, page, parts, profiles)
   }
 
   if (/\b(review|check|analy[sz]e|inspect)\b.*\b(build|pc|setup|compat\w*)\b|\bmy (current |saved )?(build|pc|setup)\b|\bwhat('s| is) wrong\b|\bwhat parts? am i missing\b|\bmissing parts?\b|\bcompatibilit(y|ies)\b|\bcompatib\w* (issues?|problems?|errors?|check)\b|\bissues?\b|\bdoes my build\b/i.test(lower)) {
-    return reviewBuild(context, page)
+    return reviewBuild(context, page, parts)
   }
 
   if (/\b(upgrade|upgrades|improve my build|better parts?)\b/i.test(lower)) {
-    return upgradeAdvice(context, page)
+    return upgradeAdvice(context, page, parts)
   }
 
   if (categoryMention || /\b(parts?|components?|catalog|similar|choose|pick|options?|show me|find|recommend)\b/i.test(lower)) {
     if (/\bsimilar\b/i.test(lower) && pagePart) {
-      const related = getRelatedGroups(pagePart, PARTS)
-      const lines = [`Parts related to ${pagePart.name} in the catalog:`]
+      const related = getRelatedGroups(pagePart, parts)
+      const lines = [`Potential matches related to ${pagePart.name} in the catalog (listed-field matches, not SKU-verified):`]
       for (const group of related.slice(0, 3)) {
         lines.push('', `${group.title}: ${group.reason}`, ...group.items.slice(0, 3).map((part) => `• ${partLine(part)}`))
       }
@@ -886,18 +890,18 @@ export function buildLocalAgentReply(payload = {}) {
         suggestions: [`Is ${pagePart.name} compatible with my build?`, 'What should I check before buying?', 'Review my current build'],
       })
     }
-    return catalogAdvice(text, context, page)
+    return catalogAdvice(text, context, page, parts)
   }
 
   if (/\b(where am i|what page|what can i do here|how do i use this page|explain this page)\b/i.test(lower)) {
-    return pageOverview(context, page)
+    return pageOverview(context, page, profiles)
   }
 
   if (/\b(what can i build|build for|suggest|recommend)\b/i.test(lower)) {
-    return budgetAdvice(text, context, page)
+    return budgetAdvice(text, context, page, parts)
   }
 
-  const overview = pageOverview(context, page)
+  const overview = pageOverview(context, page, profiles)
   return makeResult(
     `${overview.reply}\n\nI can also review your build, explain compatibility checks, find parts in the catalog, summarize budget plans, or compare your build with games & software profiles.`,
     { page, actions: overview.actions },

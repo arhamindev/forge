@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createForgeServer } from './server.js'
 import { getAgentStatus } from './services/agentService.js'
 import { createDbPool } from './db/pool.js'
+import { runMigrations } from './db/migrate.js'
 
 export { createForgeServer }
 
@@ -68,10 +69,14 @@ export async function startServer({
   env = process.env,
   distDir,
   dbPoolFactory = createDbPool,
+  migrationRunner = runMigrations,
   signal,
   onPoolCreated,
 } = {}) {
-  const port = Number(env.PORT) || 3001
+  const port = env.PORT === undefined || String(env.PORT).trim() === '' ? 3001 : Number(env.PORT)
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new RangeError('PORT must be an integer between 0 and 65535.')
+  }
   const host = env.HOST || '127.0.0.1'
   const dbPool = dbPoolFactory(env)
   onPoolCreated?.(dbPool)
@@ -84,6 +89,16 @@ export async function startServer({
     await dbPool.query('SELECT 1')
   } catch (error) {
     throw await closePoolAfterStartupError(dbPool, error, 'PostgreSQL connection check failed')
+  }
+
+  if (signal?.aborted) {
+    throw await closePoolAfterStartupError(dbPool, new Error('Startup interrupted by shutdown signal'), 'FORGE startup cancelled')
+  }
+
+  try {
+    await migrationRunner(dbPool)
+  } catch (error) {
+    throw await closePoolAfterStartupError(dbPool, error, 'PostgreSQL migrations failed')
   }
 
   if (signal?.aborted) {

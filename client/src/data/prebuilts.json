@@ -3,14 +3,14 @@
     "id": "everyday",
     "use": "Everyday + study",
     "name": "The Everyday Build",
-    "summary": "A ready-made configuration built around everyday tasks and study.",
-    "price": "$650"
+    "summary": "A sample PC configuration concept for everyday computing, studying, browsing, and productivity.",
+    "price": "Configure to see price"
   },
   {
     "id": "creator",
     "use": "Gaming + creation",
     "name": "The Creator Build",
-    "summary": "A ready-made configuration for gaming and content creation.",
-    "price": "$1,250"
+    "summary": "A sample PC configuration concept for gaming, content creation, editing, and demanding workloads.",
+    "price": "Configure to see price"
   }
 ]

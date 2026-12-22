@@ -141,7 +141,7 @@ export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.en
           )
           return
         }
-        await match.handler(req, res, context)
+        await match.handler(req, res, { ...context, params: match.params })
         return
       }
 

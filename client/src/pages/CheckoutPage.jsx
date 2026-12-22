@@ -90,6 +90,9 @@ function OrderSummary({ lines, itemCount, subtotal }) {
                 <span className="checkout-line__kind">Complete PC build · {line.useCaseLabel}</span>
                 <strong className="checkout-line__name">{line.name}</strong>
                 <span className="checkout-line__meta">{line.strategyName} · {line.parts.length} parts</span>
+                {line.compatibilityStatus !== 'compatible' && (
+                  <span className="checkout-line__meta">Compatibility verification is incomplete; review before purchase.</span>
+                )}
                 <details className="checkout-line__details">
                   <summary>View {line.parts.length} parts</summary>
                   <ul>
@@ -202,7 +205,7 @@ function OrderConfirmation({ order }) {
                 <strong>{item.name}</strong>
                 <small>
                   {item.kind === 'build'
-                    ? `Complete PC build · ${item.useCaseLabel} · ${item.parts.length} parts`
+                    ? `Complete PC build · ${item.useCaseLabel} · ${item.parts.length} parts${item.compatibilityStatus ? ` · ${item.compatibilityStatus === 'compatible' ? 'SKU-verified' : 'compatibility review acknowledged'}` : ''}`
                     : `Single component × ${item.qty}`}
                 </small>
               </span>
@@ -243,8 +246,10 @@ function CheckoutContent({ user }) {
   const [formError, setFormError] = useState('')
   const [placing, setPlacing] = useState(false)
   const [saveToProfile, setSaveToProfile] = useState(false)
+  const [compatibilityAcknowledged, setCompatibilityAcknowledged] = useState(false)
 
   const isModified = DELIVERY_KEYS.some((key) => (delivery[key] ?? '').trim() !== (savedDelivery[key] ?? '').trim())
+  const requiresCompatibilityReview = lines.some((line) => line.kind === 'build' && line.compatibilityStatus !== 'compatible')
 
   if (order) return <OrderConfirmation order={order} />
   if (!lines.length) return <CheckoutEmpty />
@@ -276,6 +281,10 @@ function CheckoutContent({ user }) {
       setFormError('Check the highlighted delivery fields and try again.')
       return
     }
+    if (requiresCompatibilityReview && !compatibilityAcknowledged) {
+      setFormError('Acknowledge the incomplete compatibility verification before placing this build order.')
+      return
+    }
     setPlacing(true)
     setErrors({})
     setFormError('')
@@ -287,6 +296,7 @@ function CheckoutContent({ user }) {
         items,
         delivery: trimmedDelivery(delivery),
         paymentMethod: 'pay_on_delivery',
+        acknowledgeCompatibilityReview: compatibilityAcknowledged,
         saveToProfile: isModified && saveToProfile,
       })
       applyUser(data.user)
@@ -369,6 +379,20 @@ function CheckoutContent({ user }) {
               </span>
             </label>
           </section>
+
+          {requiresCompatibilityReview && (
+            <label className="checkbox-field checkout-save-option">
+              <input
+                type="checkbox"
+                checked={compatibilityAcknowledged}
+                onChange={(event) => setCompatibilityAcknowledged(event.target.checked)}
+                disabled={placing}
+              />
+              <span>
+                I understand that FORGE cannot verify every compatibility detail or exact product revision. I will confirm physical fit, power requirements, and manufacturer specifications before purchase.
+              </span>
+            </label>
+          )}
 
           {formError && (
             <div className="notice notice--error checkout-form__error" role="alert">
