@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { authApi } from '../services/auth.js'
+import { authApi, getAuthApi } from '../services/auth.js'
 
 const AuthContext = createContext(null)
 
@@ -15,7 +15,7 @@ export function AuthProvider({ children }) {
   const refreshUser = useCallback(async () => {
     setStatus('loading')
     try {
-      const data = await authApi.me()
+      const data = await (await getAuthApi()).me()
       setUser(data?.user ?? null)
       setBootError('')
       setStatus('ready')
@@ -30,7 +30,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const controller = new AbortController()
     let active = true
-    authApi.me(controller.signal)
+    getAuthApi().then((api) => api.me(controller.signal))
       .then((data) => {
         if (!active) return
         setUser(data?.user ?? null)
@@ -56,7 +56,7 @@ export function AuthProvider({ children }) {
   const closeAccount = useCallback(() => setAccountOpen(false), [])
 
   const login = useCallback(async (credentials) => {
-    const data = await authApi.login(credentials)
+    const data = await (await getAuthApi()).login(credentials)
     setUser(data.user)
     setBootError('')
     setStatus('ready')
@@ -64,6 +64,9 @@ export function AuthProvider({ children }) {
   }, [])
 
   const register = useCallback(async (payload) => {
+    if (import.meta.env.DEV) {
+      throw new Error('Account creation is not connected in the development preview. Use the demo credentials instead.')
+    }
     const data = await authApi.register(payload)
     setUser(data.user)
     setBootError('')
@@ -72,15 +75,20 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
-    await authApi.logout()
+    await (await getAuthApi()).logout()
     setUser(null)
   }, [])
 
   const updateProfile = useCallback(async (payload) => {
+    if (import.meta.env.DEV) {
+      const updated = { ...user, ...payload }
+      setUser(updated)
+      return updated
+    }
     const data = await authApi.updateProfile(payload)
     setUser(data.user)
     return data.user
-  }, [])
+  }, [user])
 
   const applyUser = useCallback((nextUser) => {
     if (nextUser) setUser(nextUser)

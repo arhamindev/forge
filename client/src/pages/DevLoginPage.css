@@ -1,0 +1,413 @@
+.dev-login {
+  display: flex;
+  min-height: 100dvh;
+  flex-direction: column;
+  padding: 0 clamp(20px, 6vw, 82px);
+  background: var(--color-background);
+  color: var(--color-text);
+}
+
+.dev-login__top {
+  display: flex;
+  min-height: 84px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.dev-login__brand {
+  color: var(--color-text);
+  font: 700 22px/1 var(--font-display);
+  letter-spacing: 0.1em;
+  text-decoration: none;
+}
+
+.dev-login__brand span {
+  color: var(--color-accent);
+}
+
+.dev-login__environment {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-subtle);
+  font: 700 9px/1 var(--font-body);
+  letter-spacing: 0.12em;
+}
+
+.dev-login__environment > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+.dev-login__layout {
+  display: grid;
+  width: min(100%, 1010px);
+  flex: 1;
+  grid-template-columns: minmax(0, 0.9fr) minmax(340px, 0.72fr);
+  align-items: center;
+  gap: clamp(44px, 9vw, 130px);
+  margin: 0 auto;
+  padding-block: 48px;
+}
+
+.dev-login__intro {
+  max-width: 470px;
+}
+
+.dev-login__eyebrow {
+  margin: 0 0 14px;
+  color: var(--color-accent);
+  font: 700 10px/1.4 var(--font-body);
+  letter-spacing: 0.15em;
+}
+
+.dev-login__intro h1 {
+  margin: 0;
+  color: var(--color-text);
+  font: 600 clamp(38px, 5vw, 63px)/0.99 var(--font-display);
+  letter-spacing: -0.06em;
+}
+
+.dev-login__description {
+  max-width: 390px;
+  margin: 21px 0 0;
+  color: var(--color-muted);
+  font: 400 14px/1.75 var(--font-body);
+}
+
+.dev-login__notice {
+  display: flex;
+  max-width: 410px;
+  align-items: flex-start;
+  gap: 11px;
+  margin-top: 40px;
+  padding-top: 17px;
+  border-top: 1px solid var(--color-border);
+}
+
+.dev-login__notice svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--color-accent);
+}
+
+.dev-login__notice p {
+  margin: 0;
+  color: var(--color-subtle);
+  font: 400 11px/1.65 var(--font-body);
+}
+
+.dev-login__card {
+  display: grid;
+  gap: 13px;
+  padding: clamp(23px, 3.2vw, 34px);
+  border: 1px solid var(--color-border);
+  border-radius: 11px;
+  background: var(--color-surface);
+  box-shadow: 0 22px 65px rgba(0, 0, 0, 0.2);
+}
+
+.dev-login__card > .dev-login__eyebrow {
+  margin-bottom: -5px;
+  font-size: 9px;
+}
+
+.dev-login__card h2 {
+  margin: 0;
+  color: var(--color-text);
+  font: 600 25px/1.18 var(--font-display);
+  letter-spacing: -0.035em;
+}
+
+.dev-login__card-copy {
+  margin: -4px 0 4px;
+  color: var(--color-muted);
+  font: 400 11px/1.6 var(--font-body);
+}
+
+.dev-login__credentials {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 12px;
+  margin: 3px 0 5px;
+  padding: 11px 12px;
+  border: 1px solid rgba(var(--color-accent-rgb), 0.16);
+  border-radius: 7px;
+  background: rgba(var(--color-accent-rgb), 0.035);
+}
+
+.dev-login__credentials span {
+  align-self: center;
+  color: var(--color-subtle);
+  font: 700 8px/1.4 var(--font-body);
+  letter-spacing: 0.1em;
+}
+
+.dev-login__credentials code {
+  color: var(--color-text);
+  font: 500 10px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.dev-login__form {
+  display: grid;
+  gap: 14px;
+}
+
+.dev-login__field {
+  display: grid;
+  gap: 7px;
+  color: var(--color-muted);
+  font: 600 10px/1.3 var(--font-body);
+  letter-spacing: 0.035em;
+}
+
+.dev-login__field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  outline: none;
+  background: var(--color-background);
+  color: var(--color-text);
+  font: 400 12px/1.3 var(--font-body);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.dev-login__field input::placeholder {
+  color: var(--color-subtle);
+}
+
+.dev-login__field input:focus {
+  border-color: rgba(var(--color-accent-rgb), 0.65);
+  box-shadow: 0 0 0 3px rgba(var(--color-accent-rgb), 0.1);
+}
+
+.dev-login__field input[aria-invalid="true"] {
+  border-color: var(--color-error);
+}
+
+.dev-login__field > small {
+  color: var(--color-error);
+  font: 400 10px/1.4 var(--font-body);
+  letter-spacing: 0;
+}
+
+.dev-login__password {
+  position: relative;
+}
+
+.dev-login__password input {
+  padding-right: 45px;
+}
+
+.dev-login__password button {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  transform: translateY(-50%);
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-subtle);
+  cursor: pointer;
+}
+
+.dev-login__password button:hover {
+  color: var(--color-accent);
+}
+
+.dev-login__form-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: -1px;
+}
+
+.dev-login__form-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-muted);
+  font: 400 10px/1.4 var(--font-body);
+}
+
+.dev-login__form-options input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--color-accent);
+}
+
+.dev-login__form-options button,
+.dev-login__create button,
+.dev-login__error button,
+.dev-login__back {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  cursor: pointer;
+  font: 600 10px/1.4 var(--font-body);
+  text-decoration: none;
+}
+
+.dev-login__form-options button:hover,
+.dev-login__create button:hover,
+.dev-login__error button:hover,
+.dev-login__back:hover {
+  color: var(--color-accent-hover);
+}
+
+.dev-login__remember-note {
+  margin: -9px 0 0;
+  color: var(--color-subtle);
+  font: 400 9px/1.5 var(--font-body);
+}
+
+.dev-login__submit {
+  display: flex;
+  min-height: 45px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 2px;
+  padding: 0 15px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  cursor: pointer;
+  font: 700 11px/1 var(--font-body);
+  transition: background 150ms ease, transform 150ms ease;
+}
+
+.dev-login__submit:hover {
+  transform: translateY(-1px);
+  background: var(--color-accent-hover);
+}
+
+.dev-login__submit:disabled {
+  cursor: wait;
+  opacity: 0.65;
+  transform: none;
+}
+
+.dev-login__create {
+  margin: 1px 0 0;
+  color: var(--color-subtle);
+  font: 400 10px/1.5 var(--font-body);
+  text-align: center;
+}
+
+.dev-login__create button {
+  margin-left: 3px;
+}
+
+.dev-login__error {
+  margin: 0;
+  padding: 10px 11px;
+  border: 1px solid rgba(var(--color-error-rgb), 0.24);
+  border-radius: 6px;
+  background: rgba(var(--color-error-rgb), 0.045);
+  color: var(--color-error);
+  font: 400 10px/1.55 var(--font-body);
+}
+
+.dev-login__error button {
+  margin-left: 7px;
+}
+
+.dev-login__reset-confirm {
+  display: grid;
+  gap: 17px;
+}
+
+.dev-login__reset-confirm p {
+  margin: 0;
+  color: var(--color-muted);
+  font: 400 12px/1.7 var(--font-body);
+}
+
+.dev-login__back {
+  justify-self: center;
+  min-height: 30px;
+  margin-top: -4px;
+}
+
+.dev-login__footer {
+  display: flex;
+  min-height: 53px;
+  align-items: center;
+  justify-content: center;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-subtle);
+  font: 500 9px/1 var(--font-body);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 760px) {
+  .dev-login {
+    padding-inline: 20px;
+  }
+
+  .dev-login__top {
+    min-height: 68px;
+  }
+
+  .dev-login__layout {
+    width: min(100%, 480px);
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding-block: 34px;
+  }
+
+  .dev-login__intro h1 {
+    font-size: clamp(36px, 9vw, 48px);
+  }
+
+  .dev-login__description {
+    margin-top: 13px;
+    font-size: 12px;
+  }
+
+  .dev-login__notice {
+    margin-top: 18px;
+    padding-top: 13px;
+  }
+}
+
+@media (max-width: 390px) {
+  .dev-login {
+    padding-inline: 15px;
+  }
+
+  .dev-login__environment {
+    font-size: 8px;
+  }
+
+  .dev-login__card {
+    padding: 19px 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-login__field input,
+  .dev-login__submit {
+    transition: none;
+  }
+
+  .dev-login__submit:hover {
+    transform: none;
+  }
+}

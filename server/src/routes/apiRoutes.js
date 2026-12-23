@@ -15,6 +15,7 @@ import {
   handleListCategoryProducts,
   handleListProducts,
 } from '../controllers/catalogController.js'
+import { handleDevSession, handleDevSessionLogout } from '../controllers/devSessionController.js'
 
 const routes = [
   { method: 'GET', path: '/api/health', handler: handleHealth },
@@ -33,6 +34,12 @@ const routes = [
   { method: 'POST', path: '/api/auth/forgot-password', handler: handleForgotPassword },
   { method: 'GET', path: '/api/orders', handler: handleListOrders },
   { method: 'POST', path: '/api/orders', handler: handleCreateOrder },
+]
+
+const devRoutes = [
+  { method: 'GET', path: '/api/dev/session', handler: handleDevSession },
+  { method: 'POST', path: '/api/dev/session', handler: handleDevSession },
+  { method: 'POST', path: '/api/dev/session/logout', handler: handleDevSessionLogout },
 ]
 
 function matchPath(pattern, pathname) {
@@ -56,9 +63,10 @@ function matchPath(pattern, pathname) {
   return params
 }
 
-export function resolveApiRoute(method, pathname) {
+export function resolveApiRoute(method, pathname, { devAuthEnabled = false } = {}) {
   const normalized = method === 'HEAD' ? 'GET' : method
-  const matches = routes
+  const routeTable = devAuthEnabled ? [...routes, ...devRoutes] : routes
+  const matches = routeTable
     .map((entry) => ({ entry, params: matchPath(entry.path, pathname) }))
     .filter((match) => match.params !== null)
   if (!matches.length) return { status: 'not-found' }

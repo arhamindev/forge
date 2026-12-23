@@ -100,6 +100,7 @@ test('API validates payloads, methods, routes, CORS, and body size', async () =>
       headers: { 'Content-Type': 'application/json' },
       body: '{not valid json',
     })
+
     assert.equal(badJson.status, 400)
     assert.equal((await badJson.json()).error.code, 'invalid_json')
 
@@ -147,6 +148,69 @@ test('API validates payloads, methods, routes, CORS, and body size', async () =>
     assert.equal(deniedOrigin.headers.get('access-control-allow-origin'), null)
   } finally {
     await close()
+  }
+})
+
+test('development login is in-memory, unavailable in production, and reset when the API restarts', async () => {
+  const unavailable = await startServer({ env: {} })
+  try {
+    const response = await fetch(`${unavailable.base}/api/dev/session`)
+    assert.equal(response.status, 404)
+  } finally {
+    await unavailable.close()
+  }
+
+  const development = await startServer({ env: { FORGE_DEV_AUTH: 'true' } })
+  let sessionCookie
+  try {
+    const rejected = await fetch(`${development.base}/api/dev/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'person@example.com', password: 'wrong-password' }),
+    })
+    assert.equal(rejected.status, 401)
+
+    const login = await fetch(`${development.base}/api/dev/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'demo@forge.local', password: 'forge-demo' }),
+    })
+    assert.equal(login.status, 200)
+    assert.equal((await login.json()).user.email, 'demo@forge.local')
+    const cookieHeader = login.headers.get('set-cookie')
+    assert.match(cookieHeader, /HttpOnly/i)
+    assert.match(cookieHeader, /SameSite=Lax/i)
+    sessionCookie = cookieHeader.split(';')[0]
+
+    const current = await fetch(`${development.base}/api/dev/session`, { headers: { Cookie: sessionCookie } })
+    assert.equal((await current.json()).user.fullName, 'Alex Morgan')
+
+    const logout = await fetch(`${development.base}/api/dev/session/logout`, {
+      method: 'POST',
+      headers: { Cookie: sessionCookie, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(logout.status, 200)
+    const afterLogout = await fetch(`${development.base}/api/dev/session`, { headers: { Cookie: sessionCookie } })
+    assert.equal((await afterLogout.json()).user, null)
+  } finally {
+    await development.close()
+  }
+
+  const production = await startServer({ env: { NODE_ENV: 'production', FORGE_DEV_AUTH: 'true' } })
+  try {
+    const response = await fetch(`${production.base}/api/dev/session`)
+    assert.equal(response.status, 404)
+  } finally {
+    await production.close()
+  }
+
+  const restarted = await startServer({ env: { FORGE_DEV_AUTH: 'true' } })
+  try {
+    const response = await fetch(`${restarted.base}/api/dev/session`, { headers: { Cookie: sessionCookie } })
+    assert.equal((await response.json()).user, null)
+  } finally {
+    await restarted.close()
   }
 })
 

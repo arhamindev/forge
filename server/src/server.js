@@ -113,7 +113,9 @@ function serveStatic(req, res, distDir) {
 
 export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.env, dbPool = null } = {}) {
   const store = createFileStore(resolveDataDir(env))
-  const context = { env, store, dbPool }
+  const devAuthEnabled = String(env.NODE_ENV || '').toLowerCase() !== 'production' && env.FORGE_DEV_AUTH === 'true'
+  const devSessions = devAuthEnabled ? new Map() : null
+  const context = { env, store, dbPool, devSessions }
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost')
@@ -127,7 +129,7 @@ export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.en
       }
 
       if (pathname === '/api' || pathname.startsWith('/api/')) {
-        const match = resolveApiRoute(req.method, pathname)
+        const match = resolveApiRoute(req.method, pathname, { devAuthEnabled })
         if (match.status === 'not-found') {
           sendJson(res, 404, { error: { code: 'not_found', message: 'API route not found.' } })
           return

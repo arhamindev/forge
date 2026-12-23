@@ -59,5 +59,5 @@ process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
 
 console.log('Starting FORGE API server (http://127.0.0.1:3001) and Vite client (http://127.0.0.1:5173)...')
-start('api', [join(rootDir, 'server', 'src', 'app.js')], { cwd: rootDir })
+start('api', [join(rootDir, 'server', 'src', 'dev.js')], { cwd: rootDir })
 start('web', [viteBin, '--host', '127.0.0.1'], { cwd: clientDir })

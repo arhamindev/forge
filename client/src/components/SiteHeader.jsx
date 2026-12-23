@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowUpRight, ShoppingCart, UserRound } from 'lucide-react'
 import forgeLogo from '../assets/images/forge-logo.webp'
 import { useCart } from '../context/CartContext.jsx'
@@ -15,6 +15,8 @@ const menuLinks = [
 export default function SiteHeader() {
   const [isOpen, setIsOpen] = useState(false)
   const orbRef = useRef(null)
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
   const { itemCount, isDrawerOpen, openDrawer } = useCart()
   const { user, accountOpen, openAccount, openAuth } = useAuth()
   const closeMenu = () => {
@@ -47,8 +49,19 @@ export default function SiteHeader() {
 
   function handleAccountOpen() {
     closeMenu()
-    if (user) openAccount()
-    else openAuth('login')
+    if (import.meta.env.DEV) {
+      if (user) {
+        navigate('/account')
+        return
+      }
+      navigate('/login', { state: { from: '/account' } })
+      return
+    }
+    if (user) {
+      openAccount()
+      return
+    }
+    openAuth('login')
   }
 
   return (
@@ -64,9 +77,9 @@ export default function SiteHeader() {
           type="button"
           onClick={handleAccountOpen}
           aria-label={user ? `Account: signed in as ${user.fullName}. Manage account` : 'Account: log in or sign up'}
-          aria-haspopup="dialog"
-          aria-expanded={accountOpen}
-          aria-controls="account-dialog"
+          aria-haspopup={import.meta.env.DEV ? undefined : 'dialog'}
+          aria-expanded={import.meta.env.DEV ? Boolean(user) && pathname === '/account' : accountOpen}
+          aria-controls={import.meta.env.DEV ? undefined : 'account-dialog'}
           title={user ? `Account: ${user.fullName}` : 'Account: log in or sign up'}
         >
           <UserRound size={17} aria-hidden="true" />
