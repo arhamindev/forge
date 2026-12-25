@@ -1,0 +1,1102 @@
+FORGE BACKEND INSPECTION REPORT
+Inspected: 2026-12-25
+Scope: Backend architecture, PostgreSQL, APIs, persistence, security, and remaining backend work.
+Method: Source inspection, read-only PostgreSQL metadata queries during the initial audit, focused implementation tests, and a later read-only database connectivity attempt.
+
+======================================================================
+1. EXECUTIVE SUMMARY
+======================================================================
+
+FORGE has a Node.js API with a PostgreSQL connection pool, startup connection verification, a transactional migration runner, and a database-backed catalog API. A prior read-only inspection observed database "forge", role "forge_app", four public tables, 80 parts, 8 categories with 10 products each, and 3 executed migrations.
+
+This task adds source code for PostgreSQL-backed production accounts and sessions, including migration 004 and an auth repository. The task environment could not connect to PostgreSQL, so migration 004 was not applied or inspected live. Goal 2 is therefore PARTIAL pending live migration and authentication verification. Orders remain in server/data/forge-db.json (or FORGE_DATA_DIR); cart and active build remain browser-local.
+
+Public catalog access is implemented through five GET endpoints backed by PostgreSQL. Checkout validates submitted product identifiers, prices, build completeness, and compatibility using PostgreSQL catalog data, but the resulting order is written to the JSON file store. The shared PC Builder engine handles a useful set of spec-driven checks, with explicit unknown/warning states for facts that cannot be established.
+
+Production authentication API operations now use a PostgreSQL repository in source: scrypt password hashes, hashed session tokens, database expiry/revocation, and server-side authorization for profile update and order read/create. HTTP behavior is covered with an in-memory repository test double and repository SQL mocks; the live database path remains unverified. Password reset remains a deliberate 501 placeholder. Development auth is a separate mock session held in process memory and removed from the production route table.
+
+No product/category management, admin authorization, external hardware/price/inventory feeds, online payment, saved-build API, or persisted cart API was found. AI Agent operation is implemented as a deterministic local guide and optional server-side OpenAI-compatible provider, but its game/software profiles remain static JSON data.
+
+Read-only DB verification:
+- Connected database: forge
+- Connected role: forge_app
+- public tables: catalog_metadata, categories, parts, schema_migrations
+- parts: 80
+- categories: 8 (10 products in each)
+- schema_migrations: 3 at the last successful inspection, before migration 004 was authored
+- executed migrations: 001_catalog_schema.sql, 002_catalog_seed.sql, 003_category_product_names.sql
+- this task's connection attempt failed; no live schema change or account-table existence is claimed
+- The actual secret values in .env were never displayed or copied into this report.
+
+======================================================================
+2. EXISTING BACKEND ARCHITECTURE
+======================================================================
+
+Entry and lifecycle
+-------------------
+
+server/src/app.js
+  Exports createForgeServer and startServer. Loads the root .env when the
+  runtime supports process.loadEnvFile, creates one pg Pool per startServer
+  call, logs pool errors, runs SELECT 1, runs migrations, then creates and
+  listens on the HTTP server. Startup failure closes the pool. SIGINT and
+  SIGTERM abort pending startup or coordinate server/pool shutdown. Pool
+  end and server shutdown promises prevent duplicate closure. PostgreSQL
+  connectivity and migrations are prerequisites for listening.
+
+server/src/dev.js
+  Starts app.js with FORGE_DEV_AUTH=true and forwards SIGINT/SIGTERM.
+
+scripts/dev.mjs
+  Starts server/src/dev.js and the Vite client as child processes.
+
+server/src/server.js
+  Creates the native node:http server. Builds shared request context:
+  env, file store, dbPool, and optional per-process dev session Map.
+  Handles CORS preflights, route lookup, controller dispatch, generic
+  errors, and production static files/SPAs. API method/path errors are
+  JSON; unknown API routes return 404 and wrong methods return 405/Allow.
+  Static file handling normalizes and checks paths under distDir.
+
+Routing and layers
+------------------
+
+server/src/routes/apiRoutes.js
+  Explicit method/path table and small parameter matcher. Standard API
+  routes are always registered. Development routes are appended only when
+  dev auth is enabled. HEAD is treated as GET by route lookup.
+
+server/src/controllers/
+  agentController.js: health, Agent status, chat payload validation and
+    dispatch.
+  catalogController.js: catalog/category/product read handlers and 503
+    when no DB pool is injected.
+  authController.js: registration/login/logout/me/profile and password
+    reset placeholder.
+  orderController.js: authenticated order read/create, catalog price
+    recalculation, build validation, and delivery snapshots.
+  devSessionController.js: mock development-only session endpoints.
+
+server/src/services/
+  catalogRepository.js: PostgreSQL SELECT queries and row mapping.
+  authService.js: password/session crypto primitives, field validation,
+    and publicUser projection.
+  agentService.js: provider config, prompt construction, optional external
+    call, parser/sanitizers, timeout, and local fallback.
+  localAgent.js: deterministic answers from DB products, shared engine,
+    and games.json.
+
+server/src/db/
+  pool.js creates pg.Pool.
+  migrate.js executes ordered SQL, tracks migration names, uses an advisory
+  lock, transactions, rollback, and client release.
+  migrations/ has three observed catalog changes and new source migration
+  004 for accounts/sessions; 004 live execution remains unverified.
+
+server/src/services/authRepository.js
+  New parameterized PostgreSQL account/session repository. Account plus
+  initial session are inserted transactionally; auth callers share the
+  existing dbPool.
+
+server/src/middleware/http.js
+  HttpError, cookie parsing/serialization, JSON response helper, CORS,
+  64 KiB JSON body reader, body parsing error responses, and trusted-origin
+  validation for cookie-authenticated account/order mutations.
+
+server/src/store/fileStore.js
+  Synchronous file-backed order persistence. Resolves default
+  server/data/forge-db.json or configured FORGE_DATA_DIR. Writes via a
+  temporary file then rename; it is not PostgreSQL and has no process
+  coordination or transactions. Auth methods were removed; valid legacy
+  user/session arrays are preserved on order writes.
+
+There is no ORM, SQL query builder, general service container, or operative
+model layer. server/src/models/ and a few other directories include only
+.gitkeep placeholders.
+
+======================================================================
+3. DATABASE INSPECTION
+======================================================================
+
+Connection and startup
+----------------------
+
+createDbPool(env) in server/src/db/pool.js uses DB_HOST, DB_PORT, DB_NAME,
+DB_USER, DB_PASSWORD, and DB_POOL_MAX. Defaults are 127.0.0.1, 5432,
+forge, forge_app, and 10 connections; connectionTimeoutMillis is 5000.
+There is one pool per startServer invocation, passed through server context
+to repository/controllers. Pool errors are logged. No SSL option is
+explicitly configured. A missing/wrong password is surfaced as startup
+failure; secret values were not inspected in report output.
+
+app.js first queries SELECT 1, then invokes runMigrations, then listens.
+Failed verification or migration prevents HTTP listen and closes the pool.
+Shutdown closes HTTP and pool, sharing idempotent close promises.
+
+Schema observed by read-only PostgreSQL metadata queries
+--------------------------------------------------------
+
+public.catalog_metadata (3 columns)
+  id smallint NOT NULL PRIMARY KEY, CHECK id = 1
+  metadata jsonb NOT NULL, CHECK jsonb_typeof(metadata) = object
+  snapshot_at timestamptz NOT NULL DEFAULT now()
+  Holds the catalog-level JSON document. Keys include catalogVersion,
+  categories, compatibilityPairs, compatibilityPolicy, currency,
+  generatedOn, pricePolicy, purpose, validation, verificationPolicy.
+
+public.categories (5 columns)
+  id text PRIMARY KEY
+  name text NOT NULL UNIQUE
+  slug text NOT NULL UNIQUE
+  sort_order integer NOT NULL UNIQUE CHECK > 0
+  product_category text NOT NULL UNIQUE (migration 003)
+  Observed IDs/product labels: processors/Processor,
+  graphics-cards/Graphics card, motherboards/Motherboard, memory/Memory,
+  storage/Storage, power-supplies/Power supply, cases/Computer case,
+  cpu-coolers/CPU Cooler. Each has 10 parts.
+
+public.parts (13 columns)
+  id text PRIMARY KEY
+  category_id text NOT NULL FK to categories(id), ON UPDATE CASCADE,
+    ON DELETE RESTRICT
+  mark text NOT NULL
+  name text NOT NULL
+  manufacturer text NOT NULL
+  model_number text NULL; non-null values must be nonblank
+  price numeric(12,2) NOT NULL CHECK >= 0
+  currency text NOT NULL CHECK length = 3
+  specs jsonb NOT NULL and object-checked
+  verification jsonb NOT NULL and object-checked
+  compatibility_coverage jsonb NOT NULL DEFAULT {} and object-checked
+  price_estimate_only boolean NOT NULL DEFAULT false
+  sort_order integer NOT NULL CHECK > 0
+  Indexes: primary key on id; parts_category_order_idx on
+  (category_id, sort_order); parts_manufacturer_idx on manufacturer;
+  parts_specs_gin_idx is GIN using jsonb_path_ops on specs.
+
+public.schema_migrations (2 columns)
+  filename text PRIMARY KEY
+  executed_at timestamptz NOT NULL DEFAULT now()
+
+Other category indexes are unique indexes on name, slug, sort_order, and
+product_category. No additional FK besides parts.category_id was found.
+
+Migration implementation and records
+------------------------------------
+
+001_catalog_schema.sql creates categories, parts, catalog_metadata, checks,
+foreign key, and catalog query indexes.
+002_catalog_seed.sql inserts/upserts the eight category rows, 80 parts,
+and singleton catalog metadata. The SQL file is approximately 493 KB.
+003_category_product_names.sql adds/backfills product_category and its
+unique index.
+schema_migrations itself is created by migrate.js before listing pending
+migrations; it is not created by a separate SQL migration file.
+
+runMigrations obtains a client, executes pg_advisory_lock, creates the
+tracking table, sorts *.sql filenames lexically, skips recorded filenames,
+and wraps each migration independently in BEGIN/COMMIT. It records a
+filename only after its SQL succeeds. Failure attempts ROLLBACK and the
+runner unlocks/releases in finally. It does not record checksums, so it
+cannot detect an already-applied migration file being changed.
+
+There are no seed scripts separate from migration 002. Startup applies
+pending migrations automatically; no reset/drop/recreate behavior was
+found.
+Migration 004 was added by this implementation and defines account/session
+tables. It was not applied or inspected because database connectivity was
+unavailable during this task.
+
+Status
+------
+
+Database connection, catalog schema, seed, and read API are implemented
+and were previously verified. Account/session repository and migration
+source are implemented; their live PostgreSQL state is unverified.
+Order persistence remains JSON-file-backed. The prior live DB inspection
+showed four tables; current schema status after migration 004 is unknown.
+
+======================================================================
+4. API INVENTORY
+======================================================================
+
+Common API behavior:
+  - Source route table: server/src/routes/apiRoutes.js.
+  - JSON body cap: 64 KiB, enforced by readJsonBody.
+  - Errors: {error:{code,message,fields?}}; unexpected exceptions become
+    generic 500 responses and are logged without returning stack traces.
+  - Catalog repository values are parameterized for category/product IDs.
+  - Browser CORS allowlist defaults to localhost development/preview
+    origins; CORS_ORIGIN replaces it. Cookie-authenticated account/order
+    mutation routes additionally reject an Origin not matching the request
+    origin or an exact configured origin. No-Origin non-browser requests
+    remain allowed; CORS is not endpoint authorization.
+
+GET /api/health
+  File: server/src/controllers/agentController.js:handleHealth
+  Request: no body/query.
+  Response: status, service, uptimeSeconds, timestamp.
+  Auth/storage: public, process-only.
+  Status: implemented. It does not execute a database probe per request;
+  the DB was verified at startup.
+
+GET /api/catalog
+  File: catalogController.js:handleGetCatalog; catalogRepository.js:getCatalog
+  Request: none.
+  Response: catalog metadata spread into the object plus products array.
+  Storage/auth: PostgreSQL; public; 503 when no pool, 500 if singleton
+  metadata is missing.
+  Status: implemented.
+
+GET /api/catalog/categories
+  Response {categories:[{id,name,slug,productCategory,sortOrder,productCount}]}.
+  Storage/auth: PostgreSQL; public.
+  Status: implemented.
+
+GET /api/catalog/categories/:categorySlug/products
+  Parameter: categorySlug path segment.
+  Response {products:[...]}; 404 for missing category.
+  Storage/auth: PostgreSQL; public.
+  Status: implemented.
+
+GET /api/catalog/products?category=:categorySlug
+  Parameter: optional category query; unknown slug returns 404.
+  Response {products:[...]}.
+  Storage/auth: PostgreSQL; public.
+  Status: implemented.
+
+GET /api/catalog/products/:productId
+  Parameter: productId path segment.
+  Response {product}; 404 for unknown ID.
+  Storage/auth: PostgreSQL; public.
+  Status: implemented.
+
+GET /api/agent/status
+  File: agentController.js:handleAgentStatus -> agentService.js:getAgentStatus
+  Response includes status, mode, aiConfigured, model or null,
+  capabilities, disclaimer; does not return the key.
+  Storage/auth: public; env configuration only.
+  Status: implemented. It describes selected mode, not DB health.
+
+POST /api/agent/chat
+  Request: messages array of user/assistant role+content; optional page and
+  build context. Validates nonempty message list ending in user message,
+  trims to 16 messages and 4000 chars each, normalizes build context; body
+  parser caps total request at 64 KiB.
+  Response: {reply,mode,actions,suggestions}.
+  Storage/auth: public; reads products from PostgreSQL, game/software
+  profiles from client/src/data/games.json. Local mode works without
+  external credentials; optional AI provider is called server-side.
+  Status: implemented local/provider paths with provider failures falling
+  back to local reply. Not a benchmark or live performance service.
+
+POST /api/auth/register
+  Request: fullName, email, phone, country, city, areaCode, address,
+  password, confirmPassword.
+  Response: 201 {user}; sets forge_session cookie.
+  Storage/auth: public registration; PostgreSQL account and session
+  transaction. Database unique constraint resolves duplicate races.
+  Validation: normalized email, length/range checks, phone format,
+  password length 8-128 with letter and digit, confirmation, duplicate
+  email check.
+  Status: implemented in source; live PostgreSQL execution is pending.
+
+POST /api/auth/login
+  Request: email, password.
+  Response: {user}; sets forge_session cookie; invalid credentials 401.
+  Storage/auth: public; reads normalized account from PostgreSQL and
+  compares scrypt hash using timingSafeEqual. Creates a new DB session
+  before setting the cookie.
+  Status: implemented in source; live PostgreSQL execution is pending.
+
+POST /api/auth/logout
+  Request: optional session cookie.
+  Response {ok:true}; clears cookie.
+  Storage/auth: public; deletes the matching PostgreSQL session hash and
+  clears cookie. Repeated logout is safe.
+  Status: implemented in source; live PostgreSQL execution is pending.
+
+GET /api/auth/me
+  Request: optional session cookie.
+  Response {user} or {user:null}.
+  Storage/auth: public session introspection; PostgreSQL join rejects
+  expired or revoked sessions.
+  Status: implemented in source; live PostgreSQL execution is pending.
+
+PUT /api/auth/profile
+  Request: signed-in profile fields fullName, phone, country, city,
+  areaCode, address.
+  Response {user}.
+  Storage/auth: requires async PostgreSQL-backed requireUser; PostgreSQL.
+  Status: implemented in source for one saved profile address. No
+  multi-address API. Live PostgreSQL execution is pending.
+
+POST /api/auth/forgot-password
+  Request email.
+  Response: invalid email 400; valid email always receives 501
+  password_reset_unavailable.
+  Storage/auth: public; no email or reset-token persistence.
+  Status: placeholder/partially implemented.
+
+GET /api/orders
+  Request: forge_session cookie.
+  Response {orders} sorted newest first.
+  Storage/auth: requires PostgreSQL-backed requireUser; order records
+  remain in the file store.
+  Status: implemented for existing file-backed orders.
+
+POST /api/orders
+  Request: items, delivery, optional paymentMethod, saveToProfile,
+  acknowledgeCompatibilityReview. Part lines contain kind=part, partId,
+  qty. Build lines contain kind=build, partIds (eight product IDs), and
+  optional display fields.
+  Response 201 {order,user}; invalid/empty carts, unknown products,
+  invalid quantities, incomplete/incompatible builds, missing review
+  acknowledgment, unsupported payment method, or bad delivery fields are
+  rejected.
+  Storage/auth: authenticated through PostgreSQL. Loads current products
+  from PostgreSQL and recomputes item price and compatibility, then writes
+  order to JSON file.
+  Only pay_on_delivery accepted.
+  Status: implemented with file persistence; no DB transaction,
+  inventory reservation, payment processor, or fulfillment lifecycle.
+
+Development-only routes
+  GET /api/dev/session: mock user or null.
+  POST /api/dev/session: fixed displayed demo credential validation,
+    stores random cookie token -> mock session in process Map.
+  POST /api/dev/session/logout: deletes Map entry and expires cookie.
+  Files: devSessionController.js, apiRoutes.js, server.js.
+  Storage/auth: memory only; cookie is forge_dev_session; routes excluded
+  if NODE_ENV=production or FORGE_DEV_AUTH is not true.
+  Status: explicit demonstration implementation, not production auth.
+
+Missing routes confirmed by route table:
+  No create/update/delete product/category, admin order update, inventory,
+  saved build, saved cart, address CRUD, payment, password reset completion,
+  role management, or account deletion endpoints.
+
+======================================================================
+5. JSON DATA DEPENDENCY INVENTORY
+======================================================================
+
+client/src/data/parts.json
+  Catalog snapshot with catalog metadata, category list, compatibility
+  metadata, and products. 80 products. Runtime frontend loads /api/catalog
+  via client/src/services/catalog.js; parts.json is referenced as a test
+  fixture (tests/server.test.mjs and catalog test helpers) and represents
+  the seed/reference data corresponding to migration 002. The seed SQL
+  includes its catalog attributes. Keep it until test/seed source of truth
+  is explicitly migrated and verified. Do not delete it now.
+
+client/src/data/games.json
+  Ten game/software planning profiles (minimum/recommended planning
+  values, planning budget, use case, descriptions). Imported by the
+  frontend catalog service and read from server/src/services/localAgent.js
+  and agentService.js. Still actively used; not in PostgreSQL.
+
+client/src/data/prebuilts.json
+  Two sample concept/card objects, not inventory-backed products or full
+  component configurations. Imported by client/src/services/catalog.js
+  and exposed by getPrebuiltsSync(); repository search found no caller of
+  that export in current client source. It is not a backend data source.
+
+server/src/db/migrations/002_catalog_seed.sql
+  Generated SQL seed containing category, product, and catalog metadata
+  data; it is executed once due schema_migrations tracking.
+
+Other JSON runtime persistence:
+  server/data/forge-db.json (or FORGE_DATA_DIR/forge-db.json) continues to
+  store orders. Authentication no longer reads or writes its users/sessions
+  arrays. Valid legacy arrays are retained in place when the order store
+  rewrites the JSON file.
+  Safe local metadata inspection for this implementation found no default
+  server/data/forge-db.json, no .env FORGE_DATA_DIR, and no process
+  FORGE_DATA_DIR. Thus no local JSON account/session records were available
+  to backfill; no backup or import was necessary. Other deployments remain
+  unverified. No private file contents were printed.
+  Browser localStorage stores forge.build.v1, forge.cart.v1,
+  forge.agent.history.v1, plus intro state. These are client state, not
+  server JSON API files.
+
+Catalog metadata in PostgreSQL preserves compatibilityPairs and other
+metadata keys; however, a code search found no runtime engine use of
+compatibilityPairs. The shared engine checks explicit spec fields.
+
+======================================================================
+6. AUTHENTICATION AND AUTHORIZATION ASSESSMENT
+======================================================================
+
+Confirmed in code and test doubles:
+  - Production password storage uses scryptSync, a per-user random salt,
+    64-byte derived hash; verification uses timingSafeEqual.
+  - The browser receives a random 32-byte token in the HttpOnly cookie;
+    PostgreSQL stores only the token's SHA-256 hash.
+  - Cookie is HttpOnly, SameSite=Lax, Path=/, 30-day max age, with
+    conditional Secure behavior.
+  - Public user projection excludes password hash/salt.
+  - Unknown-account login runs a dummy scrypt verification before returning
+    the same generic 401 contract, reducing account-existence timing
+    differences.
+  - Registration inserts account plus initial session transactionally;
+    PostgreSQL normalized-email uniqueness handles concurrent duplicates.
+  - Session lookup checks expiry using PostgreSQL time; logout deletes the
+    hash-matched row. Profile/order protected operations use async
+    PostgreSQL-backed requireUser.
+  - Explicit Origin checking protects account/order cookie mutations in
+    addition to SameSite=Lax. Allowed exact CORS origins and same-origin
+    calls are accepted; `*` alone is not trusted by the CSRF check.
+  - Production dev-session routes are not registered.
+  - Public browsing/catalog APIs do not require authentication.
+  - Unit/HTTP tests cover validation, duplicate handling, no secret
+    projection, session expiry/revocation, profile restrictions, auth
+    fail-closed behavior, CORS origin checks, and order authorization.
+
+Current behavior and gaps:
+  - Migration 004 and live repository execution were not verified because
+    PostgreSQL was unavailable in this task environment. Goal 2 remains
+    PARTIAL until the migration and flows are verified against PostgreSQL.
+  - Locally, no account JSON file existed; other deployment data was not
+    inspected. Legacy JSON arrays are preserved but not imported.
+  - Orders still use JSON file writes, which are not coordinated across
+    multiple processes.
+  - No role/permission model or admin authorization exists.
+  - No password change or reset-token/email delivery flow exists.
+  - No address CRUD; profile stores one delivery address.
+  - No rate limiting or login lockout was found.
+  - No API security-header policy or distributed rate limiting exists.
+    Origin checking is not a CSRF token and depends on correct explicit
+    CORS origins for split deployments.
+  - In App.jsx, DevelopmentAuthGate returns children without guarding in
+    production. The profile/order APIs still enforce their own auth, but
+    any production-facing dashboard route should be reviewed before it
+    becomes a source of private data.
+  - Development Account dashboard's order/build/address information is
+    demo UI data, not API-loaded user records.
+
+======================================================================
+7. PC BUILDER AND COMPATIBILITY ASSESSMENT
+======================================================================
+
+Build selection is client state via BuildContext and persists in browser
+storage under forge.build.v1. Product options are loaded from the
+PostgreSQL catalog API. shared/buildEngine.js is used by browser features
+and server order validation; this helps keep the final build check aligned.
+
+Confirmed checks in checkBuild:
+  - Eight required slots and missing-slot reporting.
+  - CPU/motherboard socket matching.
+  - Cooler socket support.
+  - Motherboard form factor versus case-supported formats.
+  - RAM generation versus motherboard memory type.
+  - Radiator size against explicitly listed case radiator support.
+  - GPU length against case clearance where both fields exist.
+  - Air-cooler height against case clearance where applicable and known.
+  - Partial CPU max power + GPU board power against PSU wattage. A passing
+    partial sum is only a warning because other components/transient loads
+    are not included.
+  - GPU connectors versus listed PSU connectors when data exists.
+  - Missing evidence becomes unknown/warning; no inference from absence.
+
+Budget generation uses use-case weights and compatibility checks to
+produce candidate plans. Suitability compares CPU cores, GPU VRAM, RAM,
+and storage to the static illustrative game/software profiles.
+
+Known uncovered/unverified factors are disclosed in code: BIOS support,
+memory QVL/speed, M.2 sharing, RAM/cooler interference, full-system power
+and transient loads, PSU cable count, fan interference, regional revisions,
+and manufacturer revision verification. compatibilityPairs metadata is
+stored/served but is not used by current rule execution.
+
+Order creation reruns build checks against DB-loaded products; a complete
+build that has unresolved warning/unknown status requires explicit
+acknowledgment. No backend saved-build API exists.
+
+======================================================================
+8. CART, CHECKOUT, AND ORDERS
+======================================================================
+
+Cart items and quantity are localStorage-backed in CartContext. The
+development flow redirects checkout visitors to login and restores the
+checkout target; production CheckoutPage has its existing inline auth
+panel. The client sends order content to POST /api/orders.
+
+On the server, orderController:
+  - Requires a session.
+  - Accepts part lines and complete 8-ID build lines, max 40 lines and
+    quantity 1-10.
+  - Retrieves current PostgreSQL products and recomputes price; client
+    price is not trusted.
+  - Recomputes build compatibility and checks review acknowledgment.
+  - Validates delivery fields and only supports pay_on_delivery.
+  - Stores a detailed line/build and delivery snapshot in JSON file store.
+  - Optionally updates saved profile when saveToProfile is true.
+
+Orders are not relationally persisted. The order and optional profile
+update are separate file-store writes, not one transaction. If a later
+write fails after order creation, a client retry could create a duplicate.
+There is no stock reservation, payment gateway, cancellation/refund,
+fulfillment state machine, or PostgreSQL order history.
+
+======================================================================
+9. AI AGENT ASSESSMENT
+======================================================================
+
+Working implementation:
+  - GET /api/agent/status reports local/AI mode and avoids returning key.
+  - POST /api/agent/chat has message count/length and total body limits.
+  - PostgreSQL products, static games.json profiles, current page/build
+    context, and shared engine feed server-side responses.
+  - Local deterministic guide works with no external credentials.
+  - Optional AI provider is called only on server with API key, timeout,
+    response parsing, action/suggestion filtering, and local fallback.
+  - Browser has a scripted fallback if API is unavailable.
+
+Limitations:
+  - Agent does not provide live benchmark results, vendor availability, or
+    real game FPS; profiles are illustrative.
+  - Profiles remain JSON-based.
+  - Provider response action filtering only checks startsWith('/').
+    Scheme-relative paths like //external.example pass that filter; the
+    client renders the action as React Router Link. This is a potential
+    external navigation/open-redirect style issue when a returned action
+    is clicked. Restrict paths to a safe allowlist and reject // prefixes.
+  - AI status is configuration status, not PostgreSQL health status.
+
+======================================================================
+10. ADMIN FUNCTIONALITY
+======================================================================
+
+No admin controller, service, route, role, or authorization middleware
+was found. Catalog routes are read-only. There is no product create/update/
+delete, category maintenance, inventory/availability, price management,
+or order management API. The seeded catalog is not live retail inventory.
+
+======================================================================
+11. SECURITY AND RELIABILITY ASSESSMENT
+======================================================================
+
+Strengths observed:
+  - SQL repository values use parameter placeholders for user-supplied
+    category slugs and product IDs.
+  - Request bodies are capped at 64 KiB and JSON parse errors are explicit.
+  - Server errors return generic messages rather than stack traces.
+  - Product prices are recomputed server-side during checkout.
+  - Password hashes and raw production session tokens are not stored in
+    plaintext.
+  - Startup verifies PostgreSQL and migrations before HTTP listen.
+  - Migrations use transactions, advisory lock, rollback, and finally-based
+    client release.
+  - Catalog SQL defines primary keys, category FK, unique category fields,
+    checks, and useful category/manufacturer/spec indexes.
+  - Static file serving constrains resolved paths to distDir.
+
+Findings and risks:
+  1. Order-store corruption is silently treated as an empty store.
+     In fileStore.js, JSON parse failure is caught and replaced with empty
+     collections. A subsequent order write can overwrite the corrupt file.
+     Accounts/sessions no longer depend on this store.
+  2. File order storage is not safe for multiple API processes: each store
+     caches a separate in-memory copy and writes the whole file. Concurrent
+     order changes can be lost.
+  3. Order creation plus optional PostgreSQL profile update is not atomic
+     across PostgreSQL and the JSON order file.
+  4. Production database pool has no explicit TLS/SSL configuration.
+     Required policy depends on deployment/network; verify before remote
+     database deployment.
+  5. No rate limiting/login throttling was found. scryptSync is CPU-bound
+     and executes synchronously on the event loop.
+  6. Cookie-authenticated account/order mutations now validate Origin and
+     cookies use SameSite=Lax. This is not a CSRF-token mechanism; configure
+     exact trusted origins and assess HTTPS, proxy trust, HSTS, CSP, and
+     other security headers for deployment.
+  7. AI action filter accepts protocol-relative // paths; reject and
+     preferably allowlist internal destinations.
+  8. Migration history has no checksums/drift verification.
+  9. `GET /api/health` reports process health; it does not ping PostgreSQL
+     after startup.
+ 10. CORS is a browser policy, not endpoint authorization; server APIs
+     remain callable by non-browser clients as designed. Sensitive handlers
+     rely on requireUser.
+ 11. Account/session storage is PostgreSQL in source; migration 004 still
+     needs live verification. JSON order storage retains backup, recovery,
+     multi-instance, and durability limitations.
+
+Dependency review:
+  - `npm --prefix client audit --omit=dev --audit-level=moderate`: 0
+    production dependency vulnerabilities reported.
+  - `npm --prefix server audit --omit=dev --audit-level=moderate`: 0
+    production dependency vulnerabilities reported.
+  - These commands omit development dependencies; no claim is made about
+    dev-only packages from this audit.
+  - Running npm audit at repository root was not applicable because the
+    root has no lockfile. No packages were installed.
+
+======================================================================
+12. MISSING AND INCOMPLETE FUNCTIONALITY
+======================================================================
+
+Partially implemented:
+  - Account/session PostgreSQL implementation is present in source but its
+    migration and live DB behavior were not verifiable in this environment.
+  - Orders remain file-based.
+  - Catalog has read routes but no admin write operations.
+  - Current build/cart are local; no saved-build/cart API.
+  - Orders are validated and recorded but not stored in relational tables,
+    with no payment/stock/fulfillment workflow.
+  - Account profile supports one saved address; no address collection CRUD.
+  - Password reset endpoint validates input but deliberately returns 501.
+  - AI provider is optional; local guide and game/software planning data
+    are demonstration/planning logic.
+  - Development auth is mock-only, in-memory and not production auth.
+
+Not implemented:
+  - Role-based/admin access and admin APIs.
+  - Live inventory/vendor feeds and dynamic retail pricing.
+  - Online card/payment processing.
+  - Saved builds persisted per user.
+  - Server-side cart persistence.
+  - Account deletion, password-change flow, password-reset token delivery.
+  - Order status update/fulfillment APIs.
+  - Full product verification and all physical compatibility constraints.
+
+======================================================================
+13. TECHNICAL DEBT
+======================================================================
+
+- JSON order file store and PostgreSQL are separate persistence systems
+  with different integrity guarantees.
+- A 493 KB seed migration duplicates product/catalog JSON in SQL; keep
+  source-of-truth/version workflow clear.
+- games.json is live server and frontend input while products are database
+  input; profile changes currently require frontend deployment.
+- Compatibility pair metadata is stored but runtime compatibility engine
+  relies on per-product specs instead.
+- Local default JSON-store absence was verified without reading private
+  content; other `FORGE_DATA_DIR` deployments and production records remain
+  UNVERIFIED.
+- App.jsx dev-only account/checkout gates are not production authorization;
+  backend handlers remain the actual API security boundary.
+- `getPrebuiltsSync()` is exported by the client catalog service but no
+  application caller was found in source search.
+- One `startServer()` call creates one pool, but repeated calls in the same
+  process create separate pools; normal app entry invokes it once.
+- Runtime schema compatibility is not checked with migration checksums.
+
+======================================================================
+14. PRIORITIZED BACKEND DEVELOPMENT ROADMAP
+======================================================================
+
+GOAL 1 — PostgreSQL base, migrations, and catalog read API
+Status: COMPLETE for current scope; verified in source and local DB.
+Existing files: server/src/app.js, server/src/db/pool.js,
+  server/src/db/migrate.js, server/src/db/migrations/001_catalog_schema.sql,
+  002_catalog_seed.sql, 003_category_product_names.sql,
+  server/src/services/catalogRepository.js,
+  server/src/controllers/catalogController.js,
+  server/src/routes/apiRoutes.js, client/src/services/catalog.js.
+Required changes: None for the completed baseline. Preserve applied SQL
+  files; create new numbered migrations for future changes.
+Dependencies: None.
+Expected outcome: Existing PostgreSQL foundation remains the canonical
+  source for catalog reads.
+Acceptance criteria: Startup verifies DB, applies only pending migrations,
+  then listens; all catalog read routes return correct products/metadata;
+  migration files are immutable after application.
+Tests: Existing migrations.test.mjs, catalogApi.test.mjs, server.test.mjs;
+  read-only schema/count checks in the target environment.
+Priority: Complete (no rebuild).
+
+GOAL 2 — Persist production accounts and sessions in PostgreSQL
+Status: PARTIAL; additive migration and PostgreSQL repository are implemented
+  in source, but PostgreSQL was unavailable for applying or verifying them.
+Created: server/src/db/migrations/004_account_persistence.sql,
+  server/src/services/authRepository.js, tests/authRepository.test.mjs,
+  tests/helpers/memoryAuthRepository.mjs.
+Modified: server/src/server.js, server/src/middleware/http.js,
+  server/src/controllers/authController.js,
+  server/src/controllers/orderController.js,
+  server/src/store/fileStore.js, tests/auth.test.mjs,
+  tests/server.test.mjs, README.md, docs/DEVELOPER_GUIDE.md, and this report.
+Remaining before completion: run migration 004 on the intended database,
+  inspect schema_migrations/tables read-only, exercise production auth against
+  PostgreSQL, verify deployment JSON stores before cutover, and complete
+  full-build/manual testing.
+Dependencies: Goal 1.
+Expected outcome: Production account/profile/session persistence has
+  relational constraints and can be shared across server processes.
+Acceptance criteria: Unique normalized email; hashed password and token
+  material only; expiry checks; authenticated profile update; migration
+  preserves verified source records; API response contracts remain stable.
+Tests: Focused API/repository mock tests pass for validation, normalized
+  duplicate/concurrent registration, session lifecycle, profile protection,
+  order authorization, CSRF Origin checks, transaction rollback, and
+  fail-closed behavior. Live PostgreSQL migration/backfill is NOT VERIFIED.
+Priority: Finish this milestone's live verification before Goal 3.
+
+GOAL 3 — Persist orders transactionally in PostgreSQL
+Status: PARTIAL; order validation exists, order persistence is JSON file.
+Existing files: server/src/controllers/orderController.js,
+  server/src/store/fileStore.js, server/src/services/catalogRepository.js,
+  server/src/services/authService.js, tests/auth.test.mjs,
+  tests/server.test.mjs.
+Required changes: Add additive order/order-line persistence and repository;
+  retain product/delivery snapshots and server-side price/compatibility
+  checks; use transactions for order plus optional profile update; decide
+  idempotency/retry semantics and implement safe file-to-DB cutover.
+Dependencies: Goal 2 for relational user/session ownership; Goal 1 for
+  catalog validation.
+Expected outcome: Authenticated order history survives shared deployments
+  and changes atomically.
+Acceptance criteria: No client-supplied price is trusted; a failed write
+  rolls back all DB changes; user can only read own orders; delivery and
+  item snapshots remain stable if catalog data changes.
+Tests: price tampering, invalid products/quantities/builds, rollback,
+  ownership isolation, optional profile update atomicity, idempotency.
+Priority: HIGH.
+
+GOAL 4 — Persist saved builds and optionally carts per account
+Status: NOT IMPLEMENTED as backend persistence; builder/cart are browser
+  local and Account build cards are demo data.
+Existing files: client/src/context/BuildContext.jsx,
+  client/src/context/CartContext.jsx, client/src/pages/AccountPage.jsx,
+  server/src/routes/apiRoutes.js, server/src/server.js,
+  shared/buildEngine.js, client/src/services/catalog.js.
+Required changes: Specify and persist the existing build slot->product-ID
+  format; add authenticated list/create/update/delete endpoints for saved
+  configurations; decide whether cart sync is required separately; wire
+  account views without replacing the current local-first builder.
+Dependencies: Goal 2; catalog APIs from Goal 1. Order integration from
+  Goal 3 is useful but not required for saved builds.
+Expected outcome: A signed-in user can retrieve named configurations
+  across devices while anonymous build/cart behavior remains local/public.
+Acceptance criteria: Ownership checks on every operation; product IDs
+  validated against catalog; local state is not silently discarded;
+  migrations do not invent unsupported configuration fields.
+Tests: CRUD, ownership isolation, stale/missing product IDs, empty user,
+  local-only behavior unchanged, responsive client hydration as relevant.
+Priority: MEDIUM.
+
+GOAL 5 — Expand compatibility evidence and engine confidence
+Status: PARTIAL; V1 checks exist, several facts are intentionally unknown.
+Existing files: shared/buildEngine.js, shared/catalog.js,
+  client/src/data/parts.json, migration 002 seed, server/src/db/migrations/
+  001_catalog_schema.sql, tests/buildEngine.test.mjs,
+  tests/catalogApi.test.mjs.
+Required changes: Identify which additional compatibility facts can be
+  sourced and verified; version/validate structured fields; expand
+  rule-specific confidence and tests without treating pair metadata as
+  proof or inventing product attributes.
+Dependencies: Goal 1; reliable per-product structured specs. Goal 6 can
+  coordinate source data conventions.
+Expected outcome: More complete checks with explicit known/unknown status
+  and traceable evidence.
+Acceptance criteria: Every new rule has verified input semantics, positive
+  and negative tests, unknown/missing-data test, and no fabricated
+  manufacturer certainty.
+Tests: Unit matrix by rule; seeded-catalog audit; order validation parity
+  with browser engine; preserve existing uncertain-result behavior.
+Priority: HIGH before claims of production-grade compatibility.
+
+GOAL 6 — Define JSON source-of-truth and migration policy
+Status: PARTIAL; catalog snapshot has DB counterpart; profiles remain JSON.
+Existing files: client/src/data/parts.json, games.json, prebuilts.json,
+  client/src/services/catalog.js, server/src/services/localAgent.js,
+  server/src/services/agentService.js, migration 002, tests/server.test.mjs,
+  tests/helpers/catalogPool.mjs.
+Required changes: Specify canonical ownership/versioning for product seed,
+  profile and sample-build data; ensure tests use fixtures intentionally;
+  remove redundant reads only after usages and snapshots are replaced;
+  maintain compatibilityPairs metadata or explicitly mark it descriptive
+  if it remains unused.
+Dependencies: Goal 1 and Goal 5 for catalog metadata/spec policy.
+Expected outcome: No accidental old/new catalog mixing and documented
+  repeatable seed/test inputs.
+Acceptance criteria: Every JSON source has a named runtime/seed/test role;
+  database and reference snapshot have reproducible integrity comparison;
+  no data file is deleted without migration and tests.
+Tests: catalog count/ID/category/required-field audit; profile consumers;
+  metadata preservation and no duplicate runtime catalog sources.
+Priority: MEDIUM.
+
+GOAL 7 — Add catalog administration and inventory management
+Status: NOT IMPLEMENTED; catalog API is read-only and no admin roles exist.
+Existing files: server/src/routes/apiRoutes.js,
+  server/src/controllers/catalogController.js,
+  server/src/services/catalogRepository.js,
+  server/src/db/migrations/, server/src/services/authService.js,
+  tests/catalogApi.test.mjs, tests/server.test.mjs.
+Required changes: First define admin identity/authorization and product
+  publishing/verification workflow; add validated write endpoints and
+  audit trail only for requested admin operations; model inventory/price
+  source separately from illustrative catalog data.
+Dependencies: Goal 2 for persistent identity/role model; Goal 1 for
+  migrations/catalog repository; Goal 5 for trustworthy specs.
+Expected outcome: Authorized operators can manage catalog/inventory
+  without exposing write access to public APIs.
+Acceptance criteria: Public reads remain anonymous; every mutation
+  verifies server-side admin role; validation and audit history; no
+  uncontrolled updates to catalog seed snapshot.
+Tests: unauthenticated/regular-user denial, admin create/update/delete,
+  constraints, rollback, catalog endpoint consistency, audit records.
+Priority: MEDIUM (only when catalog operations are needed).
+
+GOAL 8 — Evolve Agent inputs and provider operations
+Status: PARTIAL/OPTIONAL; local guide and provider fallback work; profiles
+  are static and provider is optional.
+Existing files: server/src/controllers/agentController.js,
+  server/src/services/agentService.js, server/src/services/localAgent.js,
+  client/src/lib/scriptedAgent.js, client/src/services/agent.js,
+  client/src/data/games.json, shared/buildEngine.js,
+  tests/agentService.test.mjs, tests/localAgent.test.mjs.
+Required changes: Decide whether profiles should remain deploy-time static
+  reference data or become DB-managed; fix path sanitizer to reject
+  // and validate internal action routes; decide rate/usage limits and
+  provider observability without logging prompts/secrets.
+Dependencies: Goal 1 catalog stable; Goal 5 for future compatibility rules.
+Expected outcome: Agent continues to use trusted catalog/build context,
+  safely emits internal actions, and gives explicit provider/local status.
+Acceptance criteria: No credential exposure; action allowlist; timeout and
+  fallback tests; no unsupported benchmark/live stock claims.
+Tests: malformed/provider timeout/errors, action path attacks including
+  //example, max message/context bounds, catalog/profile accuracy.
+Priority: MEDIUM for safe actions; LOW for optional provider enhancements.
+
+GOAL 9 — Production reliability and security readiness
+Status: PARTIAL; some safeguards exist, persistence and operational controls
+  are not production-ready for multiple instances.
+Existing files: server/src/app.js, server/src/db/pool.js,
+  server/src/middleware/http.js, server/src/store/fileStore.js,
+  server/src/services/authService.js, server/src/services/agentService.js,
+  scripts/dev.mjs, package manifests/lockfiles, tests/.
+Required changes: Replace or fail-fast on corrupted JSON file data; add
+  appropriate request throttling, security headers/CSRF deployment
+  strategy, database TLS configuration policy, backup/restore and
+  migration drift checks, structured redacted logs, graceful deployment
+  readiness, and repeatable dependency audits. Do not print secrets.
+Dependencies: Goals 2 and 3 for production persistence; Goal 7 if admin
+  routes are shipped.
+Expected outcome: Documented operating envelope with multi-instance-safe
+  persistence and actionable failure signals.
+Acceptance criteria: Corrupt data fails visibly and is recoverable;
+  production cookie/TLS/CORS policy verified; no sensitive logs; startup
+  and shutdown tests; recovery and backup restore exercise documented.
+Tests: rate controls, CSRF/cookie behavior, TLS configuration, corrupt
+  file handling, concurrent operations, production startup, dependency
+  checks and error redaction.
+Priority: HIGH before multi-instance/production rollout.
+
+======================================================================
+15. RECOMMENDED IMMEDIATE NEXT ACTION
+======================================================================
+
+Finish Goal 2 verification; do not start Goal 3 yet. The code path, tests,
+and docs are updated, but this machine could not connect to PostgreSQL.
+Required owner/operator actions:
+  1. Configure reachable PostgreSQL and required DB_* variables without
+     sharing secrets.
+  2. Verify/back up any deployment-specific FORGE_DATA_DIR/forge-db.json
+     outside the served tree before deploying. Local inspection found no
+     store and therefore no local records to import.
+  3. Start the server so the existing migration runner applies 004, then
+     use read-only metadata queries to confirm accounts, sessions, indexes,
+     constraints, and four migration records.
+  4. Exercise register/login/me/profile/logout and protected order routes
+     against that database; verify sessions across an API restart.
+  5. Retain any JSON backup until account import requirements and order
+     ownership have been independently confirmed. No local backup was
+     created because the local JSON file did not exist.
+
+======================================================================
+16. VERIFICATION AND BLOCKERS
+======================================================================
+
+- Initial audit: read-only PostgreSQL metadata queries succeeded; no DB
+  objects/data were changed at that time. The observed four-table/three-
+  migration state predates this task.
+- Current task: a read-only PostgreSQL connection attempt failed. Migration
+  004 was not run and no database objects/data were created or changed.
+- Safe local JSON metadata inspection: default server/data/forge-db.json
+  absent; no FORGE_DATA_DIR in .env or process environment. No private JSON
+  records were printed; no local user/session backfill or backup was needed.
+- Other deployment data and production records are UNVERIFIED.
+- `npm --prefix client audit --omit=dev --audit-level=moderate`: 0
+  production dependency vulnerabilities.
+- `npm --prefix server audit --omit=dev --audit-level=moderate`: 0
+  production dependency vulnerabilities.
+- Development dependencies were excluded from those audit commands.
+- `npm audit` at repository root is not configured because root has no
+  lockfile; client/server audits were run from their own manifests.
+- No packages were installed and no credentials were exposed.
+- Targeted test command `node --test tests/auth.test.mjs
+  tests/authRepository.test.mjs tests/server.test.mjs tests/migrations.test.mjs`:
+  21 passed, 0 failed in the targeted run.
+- `npm test`: 54 passed, 0 failed.
+- `npm run lint`: exit 0; existing client warnings remain (including React
+  immutability, fast-refresh, and set-state-in-effect warnings). No client
+  files were changed for this task.
+- `npm run build`: succeeded; Vite reported the existing large-chunk
+  advisory for chunks above 500 kB.
+- Database credentials/availability, TLS policy, migration application,
+  live account/session queries, and actual deployed environment remain
+  UNVERIFIED.
+
+======================================================================
+17. GOAL 2 IMPLEMENTATION RECORD
+======================================================================
+
+Completion status: PARTIAL, NOT COMPLETE. The repository, migration source,
+controller cutover, order authorization dependency, focused tests, and docs
+are implemented. PostgreSQL was unavailable in this environment, so
+migration 004, live authentication, restart persistence, and deployment
+cutover could not be verified. Do not mark Goal 2 COMPLETE until those
+checks pass against the intended database.
+
+Files created:
+  server/src/db/migrations/004_account_persistence.sql
+  server/src/services/authRepository.js
+  tests/authRepository.test.mjs
+  tests/helpers/memoryAuthRepository.mjs (test-only repository double)
+
+Files modified:
+  server/src/controllers/authController.js
+  server/src/controllers/orderController.js
+  server/src/server.js
+  server/src/middleware/http.js
+  server/src/store/fileStore.js
+  tests/auth.test.mjs
+  tests/migrations.test.mjs
+  tests/server.test.mjs
+  README.md
+  docs/DEVELOPER_GUIDE.md
+  docs/BACKEND_INSPECTION_REPORT.txt
+
+Schema:
+  Migration 004 defines accounts with UUID primary key, existing supported
+  identity/delivery-profile fields, salt/hash only, timestamps, normalized
+  lowercase trimmed email check, and database uniqueness. Sessions have
+  UUID primary key, account FK ON DELETE CASCADE, unique lowercase SHA-256
+  token hash, created/expiry timestamps, expiration/hash checks, and
+  account/expiry indexes. No orders, password reset tokens, or other
+  application entities are created. Migrations 001-003 were not modified.
+  The migration is applied by the existing ordered, locked, transactional
+  runner; its live application remains unverified.
+
+Persistence and lifecycle:
+  createForgeServer builds the auth repository from the existing dbPool
+  and shares it through request context. No second pool is created.
+  Registration normalizes email, validates and scrypt-hashes the password,
+  then inserts account and initial session in one transaction. Login reads
+  the normalized account, verifies the existing scrypt hash timing-safely,
+  creates a random token and stores only its SHA-256 hash. Session lookup
+  joins accounts and checks expiry using PostgreSQL time. Logout deletes
+  the current hash-matched row. Profile writes use an explicit allowlist.
+  Missing repository/database failures do not produce success-shaped auth
+  responses or cookies. Valid sessions are designed to survive API restart
+  and work across processes through PostgreSQL; this property was not
+  confirmed against a live server here.
+
+API/authorization:
+  Existing paths, methods, public user shape, cookie name, registration
+  status, validation field errors, generic invalid-login response, and
+  unauthenticated /me shape are preserved. Duplicate email constraint
+  violations map to 409 even under concurrent registration. Async
+  PostgreSQL-backed requireUser protects profile, order listing, and order
+  creation. Orders remain in the file store and are not migrated. The
+  optional saveToProfile checkout action now updates the account in
+  PostgreSQL; order/profile writes are not atomic across the two stores.
+  Public catalog/browsing routes remain public. Development auth remains
+  separate, memory-only, and unchanged.
+
+Cookie/security:
+  forge_session remains HttpOnly, SameSite=Lax, Path=/, 30-day max age.
+  Secure is set by FORGE_COOKIE_SECURE=true or forwarded HTTPS. Cookie
+  deletion uses matching attributes. Unsafe account/order requests with
+  Origin require same-origin or an exact configured CORS_ORIGIN; wildcard
+  alone is not trusted. Requests without Origin remain accepted for
+  non-browser clients. Database SQL binds all values. Passwords and raw
+  session tokens are never returned or logged by the new code.
+  No distributed rate limit, security-header policy, password change, or
+  CSRF-token flow was added.
+
+Existing JSON data:
+  Safe metadata-only inspection found no default server/data/forge-db.json,
+  no .env FORGE_DATA_DIR, and no FORGE_DATA_DIR process setting. No local
+  user/session records existed to backfill; no backup or migration script
+  was created. Other deployment directories were not accessible/verified.
+  The file store no longer exposes auth operations but continues to retain
+  valid legacy users/sessions arrays during order writes; it does not read
+  them for authentication. No existing file was deleted or overwritten.
+  Production cutover must be blocked if a deployment has accounts until a
+  separately reviewed, repeatable import/backfill preserving IDs and
+  compatible hashes is prepared. Old sessions are not imported.
+
+Password reset:
+  No email provider exists. The existing route remains a 501 placeholder,
+  does not query whether an account exists, and emits no reset token. No
+  reset-token schema or fake delivery was introduced.
+
+Migration, deployment, rollback:
+  Configure reachable PostgreSQL DB_HOST/DB_PORT/DB_NAME/DB_USER/
+  DB_PASSWORD and required schema privileges; protect DB_PASSWORD and use
+  the deployment's approved TLS configuration (the current Pool has no
+  explicit SSL options). Startup verifies the pool and automatically runs
+  pending migrations before listen. Back up the target database and any
+  deployment JSON store outside the served tree before release.
+  Migration 004 is additive and transactional; a failed migration should
+  roll back and remain unrecorded. Do not drop accounts/sessions or edit
+  migrations 001-004 as a rollback. Before the new version accepts
+  registrations, code rollback is possible without account rows; after
+  writes, use a forward fix or a separately planned export/rollback because
+  the prior file-store version cannot read PostgreSQL accounts. Preserve
+  backups and JSON orders; do not truncate/drop either.
+
+Verification performed:
+  Focused command before final suite:
+  node --test tests/auth.test.mjs tests/authRepository.test.mjs
+  tests/server.test.mjs tests/migrations.test.mjs
+  Result: 21 passed, 0 failed. Full suite: `npm test`, 54 passed,
+  0 failed. `npm run lint` exited 0 with existing client warnings;
+  `npm run build` succeeded with a large-chunk advisory. HTTP behavior uses
+  an in-memory repository double and repository tests use SQL statement/
+  transaction mocks; these are not real PostgreSQL integration tests.
+  Live migration/runtime checks remain blocked by PostgreSQL connection
+  unavailability.
+
+Manual verification required after configuring a reachable isolated
+PostgreSQL environment:
+  1. Back up the database and any existing FORGE_DATA_DIR JSON file outside
+     the served directory; inventory only counts. Do not cut over if legacy
+     account records exist until an import is reviewed.
+  2. Start the server and verify it applies 004 before HTTP listen. Read
+     schema_migrations, accounts, sessions, indexes, and constraints using
+     metadata-only queries; verify four migration filenames and avoid
+     printing account rows.
+  3. In staging with a temporary FORGE_DATA_DIR, register a test account;
+     confirm response omits password fields and cookie has HttpOnly,
+     SameSite=Lax, Path=/, 30-day Max-Age, and Secure under HTTPS.
+  4. Log in using case/whitespace-variant email, call /api/auth/me, update
+     profile, restart only the API process, and call /api/auth/me again.
+     Verify profile/session still work.
+  5. Log out, reuse the old cookie against /api/auth/me, and repeat logout.
+     Confirm the old cookie is unauthenticated and logout remains safe.
+  6. Verify wrong password and unknown email have the same generic 401;
+     duplicate and concurrent duplicate registration yield one success and
+     one 409; test expiry in an isolated staging database.
+  7. While unauthenticated, browse catalog and verify /api/orders remains
+     401. With a valid account, verify order creation/listing still works
+     and order persistence remains in the temporary JSON store.
+  8. Send a cookie-authenticated mutation with an untrusted Origin and
+     confirm 403; confirm same-origin and explicitly configured origins
+     work. Check production proxy HTTPS forwarding/Secure behavior.
+
+Remaining security/reliability work:
+  Add a PostgreSQL-backed integration test against a separately isolated
+  database/schema; deploy explicit DB TLS policy; provide distributed
+  login throttling; establish backup/restore and JSON account import
+  procedure for real deployment data; add reset email/token flow only
+  after provider authorization; add a security-header policy; consider
+  asynchronous password hashing to avoid scryptSync event-loop blocking.
+  These are not claims of Goal 2 completion.
+
+END OF REPORT

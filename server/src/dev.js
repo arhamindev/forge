@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 const appPath = fileURLToPath(new URL('./app.js', import.meta.url))
 const child = spawn(process.execPath, [appPath], {
   stdio: 'inherit',
-  env: { ...process.env, FORGE_DEV_AUTH: 'true' },
+  env: process.env,
 })
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

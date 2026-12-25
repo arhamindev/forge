@@ -1,19 +1,21 @@
 # FORGE: Plan, build, and understand your PC
 
-**FORGE** is a PC planning and hardware discovery web app. It combines a homepage hero with an interactive dotted backdrop and a desktop PC visual, a component catalog with responsive cards, a compatibility-checked PC Builder, budget-based plan generation, games & software planning profiles, account-backed checkout with saved delivery details, and a global FORGE AI Agent that works from live page and build context.
+**FORGE** is a PC planning and hardware discovery web app. It combines a component catalog, compatibility-checked PC Builder, budget-based plan generation, games & software planning profiles, checkout and a FORGE Agent. PostgreSQL is the source of truth for the catalog and, after migration `004_account_persistence.sql` is applied, production accounts and sessions. Orders remain in the JSON file store.
 
 > **Data notice:** Catalog prices and specifications are planning estimates, not live retail offers. Games & software profiles are planning targets, not published system requirements. FORGE checks only the attributes present in the part specifications; see [Compatibility checks](#compatibility-checks) for what is and is not verified.
 
 ## Tech stack
 
-- **Frontend:** React 19, Vite 8, React Router 7, React Three Fiber, Three.js, drei, Lucide icons, custom CSS design system, Oxlint
-- **Domain engine:** plain ESM module in `shared/buildEngine.js` used by both client and server
-- **Backend:** zero-dependency Node.js HTTP server (`server/`) with OpenAI-compatible AI integration when configured
+- **Frontend:** React 19, Vite 8, React Router 7, React Three Fiber, Three.js, drei, Lucide icons, Tailwind CSS tooling, custom CSS, Oxlint
+- **Domain engine:** ESM modules in `shared/` used by the client and server
+- **Backend:** Node.js HTTP server (`server/`) using native HTTP handling and `pg` for PostgreSQL
+- **Database:** PostgreSQL catalog, production accounts and sessions; file-backed orders
+- **Optional AI:** server-side OpenAI-compatible API integration
 - **Tests:** Node's built-in test runner (`node --test`)
 
 ## Quick start
 
-Requirements: Node.js **20.12+** (developed on Node 24). No root or server npm dependencies are needed; the client dependencies live in `client/package.json`.
+Requirements: Node.js **20.12+** (developed on Node 24), PostgreSQL, and npm dependencies in `client/` and `server/`.
 
 ```bash
 # development: starts API server on :3001 and Vite client on :5173
@@ -32,8 +34,8 @@ npm run lint
 npm test
 ```
 
-Open http://127.0.0.1:5173 in development (Vite proxies `/api` to `http://127.0.0.1:3001`).
-In production after `npm run build`, `npm start` serves the built client and API from http://127.0.0.1:3001.
+For a fresh checkout, install frontend and server dependencies with `npm --prefix client install` and `npm --prefix server install`. Open http://127.0.0.1:5173 in development (Vite proxies `/api` to `http://127.0.0.1:3001`). `npm run dev` starts both processes; PostgreSQL connection verification and migrations complete before the API listens.
+In production after `npm run build`, `npm start` serves the built client and API from http://127.0.0.1:3001 and also requires PostgreSQL.
 
 Other scripts: `npm run preview` runs the Vite preview server for `client/dist`.
 
@@ -45,16 +47,24 @@ Copy `.env.example` to `.env` in the project root (the server loads it if presen
 | --- | --- |
 | `PORT` | API server port, default `3001` |
 | `HOST` | API bind address, default `127.0.0.1` |
-| `CORS_ORIGIN` | Optional comma-separated origins allowed to call the API directly; otherwise dev localhost origins are allowed |
+| `CORS_ORIGIN` | Optional comma-separated trusted browser origins for direct API calls and cookie-authenticated mutations; otherwise dev localhost origins are allowed |
 | `AI_API_KEY` | Optional **server-side only** key for an OpenAI-compatible chat endpoint. Leave empty for local guide mode |
 | `AI_BASE_URL` | Optional base URL, default `https://api.openai.com/v1` |
 | `AI_MODEL` | Optional model name, default `gpt-4o-mini` |
 | `AI_TIMEOUT_MS` | Optional AI request timeout, default `25000` |
 | `VITE_AGENT_API_URL` | Optional client build-time override for the API base URL; normally leave empty so `/api` is same-origin/proxied |
-| `FORGE_DATA_DIR` | Optional directory for the file-backed account/order store, default `server/data` |
-| `FORGE_COOKIE_SECURE` | Set to `true` to force the `Secure` flag on the session cookie (also enabled automatically when `x-forwarded-proto: https`) |
+| `FORGE_DATA_DIR` | Optional directory for the file-backed order store and preserved legacy JSON data, default `server/data` |
+| `FORGE_COOKIE_SECURE` | Set to `true` to force `Secure` outside production; production cookies are always Secure, and direct/forwarded HTTPS is detected |
+| `DB_HOST` | PostgreSQL host, default `127.0.0.1` |
+| `DB_PORT` | PostgreSQL port, default `5432` |
+| `DB_NAME` | PostgreSQL database name, default `forge` |
+| `DB_USER` | PostgreSQL application role, default `forge_app` |
+| `DB_PASSWORD` | Role password; configure locally or in the process environment, never commit it |
+| `DB_POOL_MAX` | Maximum connections in the application pool, default `10` |
 
 **AI security:** `AI_API_KEY` is read only in `server/src/services/agentService.js`. It is never included in API responses, logs, prompts sent to the client, or frontend code. `/api/agent/status` reports only the mode and model name.
+
+Credentialed CORS requires an exact configured origin; wildcard entries do not grant cross-origin access. Cookie-authenticated POST/PUT account and order mutations reject browser `Origin` values unless they match the request origin or an exact configured `CORS_ORIGIN`. Keep the frontend same-origin where possible and configure explicit trusted origins for split deployments.
 
 ### AI modes (honest behavior)
 
@@ -70,20 +80,27 @@ No external AI call is made from the browser.
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | Server status, uptime, timestamp |
+| `GET` | `/api/catalog` | PostgreSQL catalog metadata and all products |
+| `GET` | `/api/catalog/categories` | Categories with product counts |
+| `GET` | `/api/catalog/categories/:categorySlug/products` | Products for a category |
+| `GET` | `/api/catalog/products?category=:categorySlug` | Products, optionally filtered by category slug |
+| `GET` | `/api/catalog/products/:productId` | One product |
 | `GET` | `/api/agent/status` | Agent mode (`local` / `ai`), configured flag, model name, disclaimer |
 | `POST` | `/api/agent/chat` | Body: `{ messages: [{ role, content }], context: { page, build } }`. Returns `{ reply, mode, actions, suggestions }` |
-| `POST` | `/api/auth/register` | Creates an account (full name, email, phone, country, city, area code, delivery address, password). Sets the `forge_session` HttpOnly cookie |
-| `POST` | `/api/auth/login` | Signs in with email and password. Sets the session cookie |
-| `POST` | `/api/auth/logout` | Clears the session cookie |
-| `GET` | `/api/auth/me` | Returns `{ user }` for the current session, or `{ user: null }` |
-| `PUT` | `/api/auth/profile` | Updates the signed-in user's saved delivery details |
-| `POST` | `/api/auth/forgot-password` | Validates the email and returns `501 password_reset_unavailable` until an email provider is configured |
-| `GET` | `/api/orders` | Lists the signed-in user's orders, newest first |
-| `POST` | `/api/orders` | Places an order for the signed-in user. Recomputes prices from the catalog, validates complete compatible builds, stores a delivery snapshot, and only updates the saved profile when `saveToProfile: true` |
+| `POST` | `/api/auth/register` | Creates a PostgreSQL account and session; sets the `forge_session` HttpOnly cookie |
+| `POST` | `/api/auth/login` | Verifies the PostgreSQL account and creates a database session |
+| `POST` | `/api/auth/logout` | Revokes the PostgreSQL session and clears its cookie |
+| `GET` | `/api/auth/me` | Returns `{ user }` for a valid database session, or `{ user: null }` |
+| `PUT` | `/api/auth/profile` | Authenticated update to saved delivery-profile fields in PostgreSQL |
+| `POST` | `/api/auth/forgot-password` | Validates the email and returns `501 password_reset_unavailable` |
+| `GET` | `/api/orders` | Authenticated list from the file store, newest first |
+| `POST` | `/api/orders` | Authenticated; rechecks prices and builds against PostgreSQL, then persists the order in the file store |
 
-`POST /api/agent/chat` validates the payload (non-empty message list ending in a user message, 16-message / 4000-char limits, 64 KB body limit), sanitizes actions to internal `/` paths, and returns JSON errors with `error.code` / `error.message`. Auth and order endpoints return field-level validation errors in `error.fields`.
+`POST /api/agent/chat` validates the payload (non-empty message list ending in a user message, 16-message / 4000-char limits, 64 KB body limit), filters action values to paths beginning with `/`, and returns JSON errors with `error.code` / `error.message`. The current filter also accepts `//host` network-path references; see the security finding in the [Backend Inspection Report](docs/BACKEND_INSPECTION_REPORT.txt). Auth and order endpoints return field-level validation errors in `error.fields`.
 
-**Account security:** passwords are hashed with `scrypt` and a per-user random salt; session tokens are random 32-byte values stored only as SHA-256 hashes with a 30-day expiry. API responses never include password hashes or salts. User and order records persist in `forge-db.json` inside `FORGE_DATA_DIR` (ignored by git; no disk write happens until the first account or order is created).
+No development mock-authentication routes or credentials are provided. Server authorization is enforced for profile updates and order read/write endpoints. CORS preflights are handled before route dispatch.
+
+**Account security:** after migration 004 is applied, accounts and sessions use PostgreSQL. Passwords use the existing `scrypt` implementation with a per-user random salt. A random 32-byte session token is sent only in the HttpOnly cookie; PostgreSQL stores its SHA-256 hash and a 30-day expiration. Email uniqueness is enforced by PostgreSQL after application normalization. For cookie-authenticated account/order mutations, a supplied `Origin` must be same-origin or an exact configured `CORS_ORIGIN`; requests without Origin remain allowed for non-browser clients. `SameSite=Lax` remains enabled, and production cookies always use `Secure`. Password reset is unavailable (HTTP 501); orders remain JSON-file-backed.
 
 ## Routes
 
@@ -99,6 +116,8 @@ No external AI call is made from the browser.
 | `/games/:profileId` | Profile detail with planning targets vs saved build and a matching budget plan. Same build requirement as `/games` |
 | `/builds` | Sample builds generated from the engine |
 | `/checkout` | Cart review, login/sign-up gate, delivery and gift details, order placement and confirmation |
+| `/account` | Account dashboard; the development route guard checks the development session |
+| `/login` | Development-only sign-in with return-path support for Account and Checkout |
 | `*` | Not-found page |
 
 ## Project structure
@@ -108,41 +127,58 @@ client/                  React + Vite frontend
   src/assets/            Local GLBs (desktop hero + intro), brand artwork, use-case imagery, and FORGE Agent mascot images
   src/components/        Shared UI: header, footer, responsive part cards, cart drawer, picker modal, compatibility panel, account modal, auth panel, address fields, AI widget, mobile tab bar
   src/features/intro/    One-time cinematic intro scene
-  src/pages/             Home, Builder, Budget, Games, GameDetail, ComponentDetail, SampleBuilds, Checkout, NotFound
+  src/pages/             Home, Builder, Budget, Games, GameDetail, ComponentDetail, SampleBuilds, Checkout, Account, DevLogin, NotFound
   src/context/           BuildContext (auto-saved build), AuthContext (session + account dialog), CartContext (local cart + drawer UI), and AgentContext (global chat/history/page context)
-  src/data/              Catalog (80 parts), profiles (10), and sample prebuilts
-  src/services/          Catalog loader, auth/order HTTP client, and agent HTTP client
+  src/data/              parts.json seed/test snapshot, games.json profiles, prebuilts.json sample cards
+  src/services/          API catalog loader, PostgreSQL auth/order clients, and Agent client
   src/lib/               Category metadata, delivery/auth validation helpers, price input sanitizer, scripted agent guide, and shared sample build scenarios
   src/styles/            Shared UI primitives (ui.css)
-server/                  Zero-dependency Node HTTP API + static production serving
-  src/services/          AI provider integration, deterministic local agent, auth validation + password/session helpers
-  src/controllers/       Request validation and handlers for agent, auth, and orders
+server/                  Node HTTP API + static production serving
+  src/app.js             Pool creation, PostgreSQL verification, migration/listen/shutdown lifecycle
+  src/db/                PostgreSQL pool, migration runner, SQL migrations and catalog seed
+  src/services/          Catalog/auth repositories, AI/local agent, auth/password helpers
+  src/controllers/       Catalog, agent, PostgreSQL auth, and order handlers
   src/routes/            API route table
   src/middleware/        JSON body/error/CORS/cookie helpers
-  src/store/             File-backed user, session, and order store
+  src/store/             File-backed order store; legacy auth arrays remain inert/preserved
 shared/buildEngine.js    Compatibility rules, budget generator, suitability, related parts
 scripts/dev.mjs          Runs API server and Vite together
 tests/                   Engine, local agent, AI service, auth/order, and HTTP server tests
 ```
 
+### PostgreSQL schema and migrations
+
+The last successful read-only inspection (before migration 004 was added) verified database `forge` on role `forge_app`, with four tables in `public`:
+
+- `catalog_metadata`: singleton `id` (`smallint`), `metadata` (`jsonb` object), `snapshot_at` (`timestamptz`).
+- `categories`: `id`, `name`, `slug`, `sort_order`, `product_category`. `id` is the primary key; name, slug, sort order, and product category are unique.
+- `parts`: 13 columns: `id`, `category_id`, `mark`, `name`, `manufacturer`, nullable `model_number`, `price` (`numeric`), `currency`, `specs` (`jsonb`), `verification` (`jsonb`), `compatibility_coverage` (`jsonb`), `price_estimate_only`, `sort_order`. `category_id` references `categories(id)` with update cascade and delete restrict.
+- `schema_migrations`: migration `filename` primary key and `executed_at` timestamp.
+
+At that inspection, the database had 80 parts (10 in each of 8 categories) and three migration records: `001_catalog_schema.sql`, `002_catalog_seed.sql`, and `003_category_product_names.sql`. The current source adds `004_account_persistence.sql`, which creates `accounts` and `sessions`; it is applied by the normal migration runner on startup. PostgreSQL was unavailable during the account-persistence task, so applying migration 004 and verifying the resulting live schema remain pending.
+
+The application uses PostgreSQL for catalog/category APIs and catalog checks during order creation. Account/session code also uses PostgreSQL after migration 004. Orders remain in `forge-db.json`; the current build and cart are browser-local. There are no PostgreSQL saved-build, cart, order, inventory, or admin tables. Migration 004 is applied in the currently configured local database; verify migration status separately for each deployment target. See the [Developer Guide](docs/DEVELOPER_GUIDE.md) and [Backend Inspection Report](docs/BACKEND_INSPECTION_REPORT.txt) for setup, cutover limits, and verification details.
+
 ## Compatibility checks
 
 FORGE reports only what can be verified from the part specifications:
 
-- **CPU ↔ motherboard socket** must match (`AM5` or LGA-family matching).
+- **CPU ↔ motherboard socket** identifiers must match.
 - **CPU cooler** must list mounting support for the CPU socket.
-- **Motherboard form factor ↔ case** must fit (`E-ATX → ATX → Micro-ATX → Mini-ITX` support hierarchy).
-- **Memory generation ↔ motherboard** must match (AM5 boards are treated as DDR5; unlisted board memory type produces a warning).
-- **Radiator clearance warning** when a liquid cooler lists a radiator size and the case does not list radiator support.
+- **Motherboard form factor ↔ case** must match a form factor explicitly listed as supported by the case.
+- **Memory generation ↔ motherboard** must match; missing memory type yields an unknown/warning result.
+- **Cooler/case clearance:** liquid-cooler radiator size and air-cooler height are checked against explicit case fields when available.
+- **GPU/case clearance:** GPU length is checked against explicit case clearance when both values are present.
+- **Partial power and connector checks:** CPU max power + GPU board power is compared to PSU wattage as an incomplete estimate; listed GPU connectors are compared with listed PSU connectors.
 - **Completeness:** all 8 required slots must be filled.
 
-Not calculated because the catalog does not list them: GPU length, air-cooler height, case fan support, and component power draw vs PSU wattage. These limits are disclosed in the Builder, component detail pages, and agent replies.
+Missing evidence produces unknown/warning results rather than inferred compatibility. BIOS support, memory QVL/speed, M.2 lane sharing, RAM/cooler interference, whole-system/transient power draw, PSU cable count, fan interference, and regional revisions are not established. Catalog-level `compatibilityPairs` metadata is preserved, but the runtime engine uses structured product specifications rather than those pairs.
 
 ## Budget engine and suitability
 
 - **Budget plans:** starts from the cheapest compatible 8-part base (`$562` in the catalog), then allocates remaining budget across value, balanced, and future-room strategies using use-case weights. Plans are deduplicated, sorted, complete, and checked.
 - **Suitability:** compares four metrics (CPU cores, GPU VRAM, RAM, storage) against minimum/recommended targets in the 10 profiles. Overall statuses: `no-build`, `incomplete`, `below-minimum`, `meets-minimum`, `meets-recommended`.
-- **Local storage keys:** saved build `forge.build.v1`, cart `forge.cart.v1`, agent history `forge.agent.history.v1`, cinematic intro completion `forge_intro_completed`. The account session lives in the HttpOnly `forge_session` cookie, not in localStorage.
+- **Local storage keys:** saved build `forge.build.v1`, cart `forge.cart.v1`, agent history `forge.agent.history.v1`, cinematic intro completion `forge_intro_completed`. Production auth uses the HttpOnly `forge_session` cookie; development preview auth uses a separate HttpOnly cookie backed by API process memory. Neither auth session is in localStorage.
 
 ## Homepage hero
 
@@ -171,11 +207,11 @@ Component cards (homepage featured, catalog, and related parts) adapt to the vie
 
 The desktop header keeps the FORGE brand, an Account pill, the cart trigger, and the IRIS menu orb. The orb opens and closes the menu, Escape closes it and returns focus to the orb, and links close it; there is no separate close button. The IRIS menu lists four destinations — Components, PC Builder, Budget finder, Sample builds — and does not include Games & software, Cart, or How it works. The footer likewise has no Games & software link: Games & software is not an independent navigation destination and unlocks only once a complete 8-part build is saved, with direct visits before then showing a build-required message linking to the PC Builder. At ≤900px the orb and overlay menu are hidden and the fixed bottom tab bar (Home, Components, Builder, Cart, Account) handles navigation. Browsing, building, compatibility checks, and the budget finder never require an account.
 
-Clicking **Account** opens a dialog with Log in, Sign up, and Forgot password views in the FORGE visual language. Registration collects full name, email, phone, country, city, city/area code, complete delivery address, password, and password confirmation with inline validation. When signed in, the same dialog shows saved delivery details that can be edited and saved, plus Sign out. Password reset by email is not configured on the server yet; the forgot-password form reports that honestly instead of simulating a reset.
+In production, the header Account control opens the existing Log in, Sign up, and Forgot password dialog. The development preview uses a standalone `/login` and `/account` experience with mock credentials and a process-memory session; public browsing stays accessible. Password reset by email is not configured; the API responds with HTTP 501.
 
 The cart is a right-side slide-in drawer opened only by clicking the header cart button or an explicit "View cart" control. Adding a single component or complete build updates the cart count and local storage silently without opening the drawer. The drawer shows added items with visuals, names, specifications, unit and line prices, quantity controls, removal, subtotal, a clear-cart confirmation, and an empty state. It closes from its close button, backdrop click, or Escape, restores focus, locks background scrolling, and preserves the cart across route changes and reloads.
 
-**Proceed to checkout** navigates to `/checkout`. If the visitor is not signed in, the checkout page shows the login/sign-up panel beside the order summary; the cart stays in localStorage, so after authenticating the visitor lands back on checkout with the same items and configuration. Signed-in visitors review the order, see their saved delivery details pre-filled, and can edit them for that order. Gift orders keep a separate recipient name, phone, and address: editing delivery does not overwrite the saved profile unless the **"Also save this recipient and address to my account"** checkbox is selected. Each order stores its own delivery snapshot. Orders are recorded by the server with catalog-recomputed prices and compatibility validation; payment is collected on delivery (`pay_on_delivery`) and no card details are collected. The legacy `/cart` URL redirects to `/`.
+**Proceed to checkout** navigates to `/checkout`. In development, unauthenticated visitors are sent to `/login` and returned to checkout after sign-in; production checkout retains its inline login/sign-up panel. The cart stays in localStorage across the flow. Signed-in visitors review their saved delivery details and can edit delivery for that order. Gift orders keep a separate recipient/delivery snapshot, and the saved profile changes only when the explicit save option is selected. The server recomputes item prices from PostgreSQL and checks builds, but order records are currently persisted to the JSON file store, not PostgreSQL. Payment is pay-on-delivery and card details are not collected. The legacy `/cart` URL redirects to `/`.
 
 ## Cinematic intro (development reset)
 
@@ -201,4 +237,12 @@ The bundled scripted response engine lives in `client/src/lib/scriptedAgent.js` 
 - AI mode requires your own OpenAI-compatible provider credentials (`AI_API_KEY`, optionally `AI_BASE_URL` and `AI_MODEL`) configured on the server.
 - Online payment processing is not integrated; orders are recorded with payment collected on delivery.
 - Password reset by email requires an email provider and reset-token flow, which is not implemented yet (`/api/auth/forgot-password` returns 501).
-- Storage is a JSON file (`forge-db.json` in `FORGE_DATA_DIR`), not a relational database. Configure a shared database and HTTPS-only cookies before running multiple server instances in production.
+- Orders still use one JSON file (`forge-db.json` in `FORGE_DATA_DIR`), which is not a shared multi-instance database. Existing legacy `users`/`sessions` arrays are not read for authentication and are retained by remaining file-store writes; they are not automatically imported. Do not cut over an environment containing legacy accounts until an ID-preserving import has been separately prepared and verified.
+
+## Current backend status
+
+Implemented: PostgreSQL pool startup verification; ordered transactional migrations protected by an advisory lock; PostgreSQL-backed catalog reads; seeded catalog; public catalog endpoints; shared compatibility and budget engine; production auth endpoints with hashed passwords and server-checked sessions; order validation and catalog-price recomputation; local Agent and optional server-side AI provider.
+
+Still file- or browser-backed: orders, current build, and cart. The PostgreSQL account/session migration and repository are implemented in source, but live migration/runtime verification remains pending because PostgreSQL was unavailable during this task. Password-reset email, saved-build APIs, separate address management, payment processing, inventory/availability updates, catalog mutation, and admin authorization are not implemented. Account demo order/build entries are not loaded from order or saved-build endpoints.
+
+For the detailed source-based status, API inventory, risks, and prioritized roadmap, see the [Developer Guide](docs/DEVELOPER_GUIDE.md) and [Backend Inspection Report](docs/BACKEND_INSPECTION_REPORT.txt).

@@ -55,13 +55,48 @@ export function applyCors(req, res, env = process.env) {
   const allowed = configured.length
     ? configured
     : ['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']
-  if (!allowed.includes(origin) && !allowed.includes('*')) return false
+  if (!allowed.includes(origin)) return false
   res.setHeader('Access-Control-Allow-Origin', origin)
   res.setHeader('Access-Control-Allow-Credentials', 'true')
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
   res.setHeader('Vary', 'Origin')
   return true
+}
+
+export function isTrustedRequestOrigin(req, env = process.env) {
+  const origin = req.headers.origin
+  if (!origin) return true
+
+  let normalizedOrigin
+  try {
+    const parsed = new URL(origin)
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin) return false
+    normalizedOrigin = parsed.origin
+  } catch {
+    return false
+  }
+
+  const configured = String(env.CORS_ORIGIN || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+  const allowedOrigins = configured.length
+    ? configured
+    : ['http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:4173', 'http://localhost:4173']
+  if (allowedOrigins.includes(normalizedOrigin)) return true
+
+  const host = req.headers.host
+  if (!host) return false
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim()
+  const protocol = forwardedProto
+    ? `${forwardedProto.replace(/:$/, '')}:`
+    : req.socket?.encrypted ? 'https:' : 'http:'
+  try {
+    return new URL(`${protocol}//${host}`).origin === normalizedOrigin
+  } catch {
+    return false
+  }
 }
 
 export async function readJsonBody(req, limitBytes = 64 * 1024) {

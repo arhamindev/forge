@@ -13,101 +13,123 @@ import {
   verifyPassword,
 } from '../services/authService.js'
 
+const DUMMY_PASSWORD_CREDENTIALS = hashPassword('FORGE-invalid-account-password')
+
 function isSecureRequest(req, env) {
+  if (String(env.NODE_ENV || '').toLowerCase() === 'production') return true
   if (String(env.FORGE_COOKIE_SECURE || '').toLowerCase() === 'true') return true
-  return String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https'
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase()
+  return req.socket?.encrypted === true || forwardedProto === 'https'
 }
 
-function createSessionCookie(req, res, store, user, env) {
-  const { token, tokenHash } = createSessionToken()
-  const now = Date.now()
-  store.createSession({
-    tokenHash,
-    userId: user.id,
-    createdAt: new Date(now).toISOString(),
-    expiresAt: new Date(now + SESSION_TTL_MS).toISOString(),
-  })
+function getAuthRepository(authRepository) {
+  if (!authRepository) {
+    throw new HttpError(503, 'auth_unavailable', 'The account service is unavailable right now.')
+  }
+  return authRepository
+}
+
+function setSessionCookie(req, res, token, env) {
   res.setHeader(
     'Set-Cookie',
     serializeCookie(SESSION_COOKIE, token, { maxAgeSeconds: SESSION_TTL_MS / 1000, secure: isSecureRequest(req, env) }),
   )
-  return { tokenHash }
 }
 
 export function clearSessionCookie(req, res, env) {
   res.setHeader('Set-Cookie', serializeCookie(SESSION_COOKIE, '', { maxAgeSeconds: 0, secure: isSecureRequest(req, env) }))
 }
 
-export function readSession(req, store) {
-  const token = parseCookies(req)[SESSION_COOKIE]
-  if (!token) return null
-  const tokenHash = hashSessionToken(token)
-  const session = store.findSession(tokenHash)
-  if (!session) return null
-  const user = store.findUserById(session.userId)
-  if (!user) return null
-  return { user, tokenHash }
+function createSessionRecord(userId, tokenHash) {
+  const now = Date.now()
+  return {
+    id: randomUUID(),
+    userId,
+    tokenHash,
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + SESSION_TTL_MS).toISOString(),
+  }
 }
 
-export function requireUser(req, store) {
-  const session = readSession(req, store)
+export async function readSession(req, authRepository) {
+  const token = parseCookies(req)[SESSION_COOKIE]
+  if (!token) return null
+  const session = await getAuthRepository(authRepository).findValidSessionByTokenHash(hashSessionToken(token))
+  return session
+}
+
+export async function requireUser(req, authRepository) {
+  const session = await readSession(req, authRepository)
   if (!session) throw new HttpError(401, 'unauthenticated', 'Please sign in to continue.')
   return session
 }
 
-export async function handleRegister(req, res, { env, store }) {
+function isEmailConflict(error) {
+  return error?.code === '23505' && error?.constraint === 'accounts_email_unique'
+}
+
+function emailConflictError() {
+  const message = 'An account already exists with this email address.'
+  return new HttpError(409, 'email_taken', message, { email: message })
+}
+
+export async function handleRegister(req, res, { env, authRepository }) {
   const body = await readJsonBody(req)
   const values = validateRegistration(body)
-  if (store.findUserByEmail(values.email)) {
-    throw new HttpError(409, 'email_taken', 'An account already exists with this email address.', {
-      email: 'An account already exists with this email address.',
-    })
+  const repository = getAuthRepository(authRepository)
+  const userId = randomUUID()
+  const { token, tokenHash } = createSessionToken()
+  const { password, ...accountValues } = values
+  const account = { id: userId, ...accountValues, ...hashPassword(password) }
+
+  let user
+  try {
+    user = await repository.createAccountAndSession(account, createSessionRecord(userId, tokenHash))
+  } catch (error) {
+    if (isEmailConflict(error)) throw emailConflictError()
+    throw error
   }
-  const user = {
-    id: randomUUID(),
-    fullName: values.fullName,
-    email: values.email,
-    phone: values.phone,
-    country: values.country,
-    city: values.city,
-    areaCode: values.areaCode,
-    address: values.address,
-    ...hashPassword(values.password),
-    createdAt: new Date().toISOString(),
-  }
-  store.createUser(user)
-  createSessionCookie(req, res, store, user, env)
+
+  setSessionCookie(req, res, token, env)
   sendJson(res, 201, { user: publicUser(user) })
 }
 
-export async function handleLogin(req, res, { env, store }) {
+export async function handleLogin(req, res, { env, authRepository }) {
   const body = await readJsonBody(req)
   const values = validateLogin(body)
-  const user = store.findUserByEmail(values.email)
-  if (!user || !verifyPassword(values.password, user)) {
+  const repository = getAuthRepository(authRepository)
+  const user = await repository.findAccountByEmail(values.email)
+  const passwordMatches = verifyPassword(values.password, user ?? DUMMY_PASSWORD_CREDENTIALS)
+  if (!user || !passwordMatches) {
     throw new HttpError(401, 'invalid_credentials', 'Incorrect email or password.')
   }
-  createSessionCookie(req, res, store, user, env)
+
+  const { token, tokenHash } = createSessionToken()
+  await repository.createSession(createSessionRecord(user.id, tokenHash))
+  setSessionCookie(req, res, token, env)
   sendJson(res, 200, { user: publicUser(user) })
 }
 
-export async function handleLogout(req, res, { env, store }) {
+export async function handleLogout(req, res, { env, authRepository }) {
   const token = parseCookies(req)[SESSION_COOKIE]
-  if (token) store.deleteSession(hashSessionToken(token))
+  if (token) {
+    await getAuthRepository(authRepository).revokeSessionByTokenHash(hashSessionToken(token))
+  }
   clearSessionCookie(req, res, env)
   sendJson(res, 200, { ok: true })
 }
 
-export async function handleMe(req, res, { store }) {
-  const session = readSession(req, store)
+export async function handleMe(req, res, { authRepository }) {
+  const session = await readSession(req, authRepository)
   sendJson(res, 200, { user: publicUser(session?.user ?? null) })
 }
 
-export async function handleUpdateProfile(req, res, { store }) {
-  const { user } = requireUser(req, store)
+export async function handleUpdateProfile(req, res, { authRepository }) {
+  const { user } = await requireUser(req, authRepository)
   const body = await readJsonBody(req)
   const values = validateProfileUpdate(body)
-  const updated = store.updateUser(user.id, values)
+  const updated = await getAuthRepository(authRepository).updateProfile(user.id, values)
+  if (!updated) throw new HttpError(401, 'unauthenticated', 'Please sign in to continue.')
   sendJson(res, 200, { user: publicUser(updated) })
 }
 

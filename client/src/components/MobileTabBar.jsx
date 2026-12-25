@@ -8,26 +8,15 @@ export default function MobileTabBar() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const { itemCount, isDrawerOpen, openDrawer } = useCart()
-  const { user, accountOpen, openAccount, openAuth } = useAuth()
+  const { user } = useAuth()
 
   const isHome = pathname === '/'
   const isComponents = pathname.startsWith('/products')
   const isBuilder = pathname.startsWith('/builder')
+  const accountActive = pathname === '/account' || pathname === '/login'
 
   function handleAccount() {
-    if (import.meta.env.DEV) {
-      if (user) {
-        navigate('/account')
-        return
-      }
-      navigate('/login', { state: { from: '/account' } })
-      return
-    }
-    if (user) {
-      openAccount()
-      return
-    }
-    openAuth('login')
+    navigate('/account')
   }
 
   return (
@@ -80,12 +69,10 @@ export default function MobileTabBar() {
 
         <button
           type="button"
-          className={`mobile-tabbar__item mobile-tabbar__item--button${(import.meta.env.DEV ? Boolean(user) && pathname === '/account' : accountOpen) ? ' is-active' : ''}${user ? ' is-signed-in' : ''}`}
+          className={`mobile-tabbar__item mobile-tabbar__item--button${accountActive ? ' is-active' : ''}${user ? ' is-signed-in' : ''}`}
           onClick={handleAccount}
           aria-label={user ? `Account: signed in as ${user.fullName}. Manage account` : 'Account: log in or sign up'}
-          aria-haspopup={import.meta.env.DEV ? undefined : 'dialog'}
-          aria-expanded={import.meta.env.DEV ? Boolean(user) && pathname === '/account' : accountOpen}
-          aria-controls={import.meta.env.DEV ? undefined : 'account-dialog'}
+          aria-expanded={accountActive}
         >
           <span className="mobile-tabbar__icon">
             <UserRound size={20} strokeWidth={1.9} aria-hidden="true" />

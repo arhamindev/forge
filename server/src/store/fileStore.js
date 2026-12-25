@@ -45,52 +45,6 @@ export function createFileStore(dataDir) {
   }
 
   return {
-    findUserById(id) {
-      return load().users.find((user) => user.id === id) ?? null
-    },
-    findUserByEmail(email) {
-      const normalized = String(email || '').trim().toLowerCase()
-      return load().users.find((user) => user.email === normalized) ?? null
-    },
-    createUser(user) {
-      load().users.push(user)
-      save()
-      return user
-    },
-    updateUser(id, patch) {
-      const db = load()
-      const user = db.users.find((item) => item.id === id)
-      if (!user) return null
-      Object.assign(user, patch)
-      save()
-      return user
-    },
-    createSession(session) {
-      const db = load()
-      const now = Date.now()
-      db.sessions = db.sessions.filter((item) => new Date(item.expiresAt).getTime() > now)
-      db.sessions.push(session)
-      save()
-      return session
-    },
-    findSession(tokenHash) {
-      const db = load()
-      const now = Date.now()
-      const session = db.sessions.find((item) => item.tokenHash === tokenHash)
-      if (!session) return null
-      if (new Date(session.expiresAt).getTime() <= now) {
-        db.sessions = db.sessions.filter((item) => item.tokenHash !== tokenHash)
-        save()
-        return null
-      }
-      return session
-    },
-    deleteSession(tokenHash) {
-      const db = load()
-      const before = db.sessions.length
-      db.sessions = db.sessions.filter((item) => item.tokenHash !== tokenHash)
-      if (db.sessions.length !== before) save()
-    },
     createOrder(order) {
       load().orders.push(order)
       save()

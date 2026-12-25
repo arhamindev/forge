@@ -3,7 +3,6 @@ import ScrollManager from '../components/ScrollManager.jsx'
 import SiteHeader from '../components/SiteHeader.jsx'
 import Footer from '../components/Footer.jsx'
 import CartDrawer from '../components/CartDrawer.jsx'
-import AccountModal from '../components/AccountModal.jsx'
 import AIAgentWidget from '../components/AIAgentWidget.jsx'
 import MobileTabBar from '../components/MobileTabBar.jsx'
 import { useIntroEntryReveal } from '../features/intro/EntryBoundary.jsx'
@@ -22,7 +21,6 @@ export default function SiteLayout() {
       <Footer />
       <MobileTabBar />
       <CartDrawer />
-      <AccountModal />
       <AIAgentWidget />
     </div>
   )

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runMigrations } from '../server/src/db/migrate.js'
@@ -160,4 +160,21 @@ test('client is released when migration setup fails', async () => {
   } finally {
     rmSync(migrationsDir, { recursive: true, force: true })
   }
+})
+
+test('account migration defines normalized unique accounts and hashed expiring sessions', () => {
+  const sql = readFileSync(new URL('../server/src/db/migrations/004_account_persistence.sql', import.meta.url), 'utf8')
+
+  assert.match(sql, /CREATE TABLE accounts/)
+  assert.match(sql, /email = lower\(btrim\(email\)\)/)
+  assert.match(sql, /CONSTRAINT accounts_email_unique UNIQUE \(email\)/)
+  assert.match(sql, /password_salt ~ '\^\[0-9a-f\]\{32\}\$'/)
+  assert.match(sql, /password_hash ~ '\^\[0-9a-f\]\{128\}\$'/)
+  assert.match(sql, /CREATE TABLE sessions/)
+  assert.match(sql, /REFERENCES accounts\(id\) ON DELETE CASCADE/)
+  assert.match(sql, /CONSTRAINT sessions_token_hash_unique UNIQUE \(token_hash\)/)
+  assert.match(sql, /expires_at > created_at/)
+  assert.match(sql, /CREATE INDEX sessions_account_id_idx/)
+  assert.match(sql, /CREATE INDEX sessions_expires_at_idx/)
+  assert.doesNotMatch(sql, /CREATE TABLE orders/i)
 })

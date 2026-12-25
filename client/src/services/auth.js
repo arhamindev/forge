@@ -52,11 +52,3 @@ export const authApi = {
   createOrder: (payload) => request('/api/orders', { method: 'POST', body: payload }),
   listOrders: (signal) => request('/api/orders', { signal }),
 }
-
-export async function getAuthApi() {
-  if (import.meta.env.DEV) {
-    const { devAuthApi } = await import('./devAuth.js')
-    return devAuthApi
-  }
-  return authApi
-}

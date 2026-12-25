@@ -102,8 +102,8 @@ export function publicOrder(order) {
   }
 }
 
-export async function handleCreateOrder(req, res, { store, dbPool }) {
-  const { user } = requireUser(req, store)
+export async function handleCreateOrder(req, res, { store, dbPool, authRepository }) {
+  const { user } = await requireUser(req, authRepository)
   if (!dbPool) throw new HttpError(503, 'catalog_unavailable', 'The FORGE catalog is unavailable right now.')
   const body = await readJsonBody(req)
   const paymentMethod = body?.paymentMethod === undefined ? 'pay_on_delivery' : body.paymentMethod
@@ -134,7 +134,7 @@ export async function handleCreateOrder(req, res, { store, dbPool }) {
   // Gift orders keep their own delivery snapshot; the saved account address changes only on explicit opt-in.
   let accountUser = user
   if (body?.saveToProfile === true) {
-    accountUser = store.updateUser(user.id, {
+    accountUser = await authRepository.updateProfile(user.id, {
       fullName: delivery.recipientName,
       phone: delivery.phone,
       country: delivery.country,
@@ -142,13 +142,14 @@ export async function handleCreateOrder(req, res, { store, dbPool }) {
       areaCode: delivery.areaCode,
       address: delivery.address,
     })
+    if (!accountUser) throw new HttpError(401, 'unauthenticated', 'Please sign in to continue.')
   }
 
   sendJson(res, 201, { order: publicOrder(order), user: publicUser(accountUser) })
 }
 
-export async function handleListOrders(req, res, { store }) {
-  const { user } = requireUser(req, store)
+export async function handleListOrders(req, res, { store, authRepository }) {
+  const { user } = await requireUser(req, authRepository)
   const orders = store
     .listOrdersByUser(user.id)
     .slice()

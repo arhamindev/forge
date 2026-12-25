@@ -1,12 +1,14 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createForgeServer } from '../server/src/server.js'
+import { createFileStore } from '../server/src/store/fileStore.js'
+import { hashSessionToken } from '../server/src/services/authService.js'
 import { getCatalogProducts } from '../shared/catalog.js'
 import { createCatalogPool } from './helpers/catalogPool.mjs'
+import { createMemoryAuthRepository } from './helpers/memoryAuthRepository.mjs'
 
 const tempDirs = []
 after(() => {
@@ -19,8 +21,12 @@ function makeDataDir() {
   return dir
 }
 
-async function startServer(dataDir) {
-  const server = createForgeServer({ env: { FORGE_DATA_DIR: dataDir }, dbPool: createCatalogPool(CATALOG) })
+async function startServer(dataDir, authRepository = createMemoryAuthRepository()) {
+  const server = createForgeServer({
+    env: { FORGE_DATA_DIR: dataDir },
+    dbPool: createCatalogPool(CATALOG),
+    authRepository,
+  })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', resolve)
@@ -28,6 +34,7 @@ async function startServer(dataDir) {
   const { port } = server.address()
   return {
     base: `http://127.0.0.1:${port}`,
+    authRepository,
     close: () => new Promise((resolve) => server.close(resolve)),
   }
 }
@@ -65,7 +72,7 @@ function cookieFrom(response) {
 
 test('registration validates fields, stores hashed credentials, and never exposes secrets', async () => {
   const dataDir = makeDataDir()
-  const { base, close } = await startServer(dataDir)
+  const { base, close, authRepository } = await startServer(dataDir)
   try {
     const invalid = await postJson(`${base}/api/auth/register`, { ...VALID_USER, email: 'nope', password: 'short', confirmPassword: 'mismatch', phone: '12' })
     assert.equal(invalid.status, 400)
@@ -74,6 +81,9 @@ test('registration validates fields, stores hashed credentials, and never expose
     assert.ok(invalidBody.error.fields.email)
     assert.ok(invalidBody.error.fields.password)
     assert.ok(invalidBody.error.fields.phone)
+    const missing = await postJson(`${base}/api/auth/register`, {})
+    assert.equal(missing.status, 400)
+    assert.equal((await missing.json()).error.code, 'validation_error')
 
     const created = await postJson(`${base}/api/auth/register`, VALID_USER)
     assert.equal(created.status, 201)
@@ -90,6 +100,11 @@ test('registration validates fields, stores hashed credentials, and never expose
       assert.equal(secretKey in createdBody.user, false)
     }
     assert.equal(JSON.stringify(createdBody).includes('forgepass1'), false)
+    assert.equal(existsSync(join(dataDir, 'forge-db.json')), false)
+    const storedAccount = [...authRepository.accounts.values()][0]
+    assert.notEqual(storedAccount.passwordHash, 'forgepass1')
+    assert.equal(authRepository.sessions.has(hashSessionToken(cookie.split('=')[1])), true)
+    assert.equal(authRepository.sessions.has(cookie.split('=')[1]), false)
 
     const duplicate = await postJson(`${base}/api/auth/register`, { ...VALID_USER, email: 'asha@example.com' })
     assert.equal(duplicate.status, 409)
@@ -97,9 +112,20 @@ test('registration validates fields, stores hashed credentials, and never expose
     assert.equal(duplicateBody.error.code, 'email_taken')
     assert.ok(duplicateBody.error.fields.email)
 
+    const concurrent = await Promise.all([
+      postJson(`${base}/api/auth/register`, { ...VALID_USER, email: 'Race@Example.com' }),
+      postJson(`${base}/api/auth/register`, { ...VALID_USER, email: 'race@example.com' }),
+    ])
+    assert.deepEqual(concurrent.map((response) => response.status).sort(), [201, 409])
+
     const me = await fetch(`${base}/api/auth/me`, { headers: { Cookie: cookie } })
     assert.equal(me.status, 200)
     assert.equal((await me.json()).user.email, 'asha@example.com')
+
+    const invalidSession = await fetch(`${base}/api/auth/me`, {
+      headers: { Cookie: 'forge_session=invalid-token' },
+    })
+    assert.equal((await invalidSession.json()).user, null)
 
     const anonymous = await fetch(`${base}/api/auth/me`)
     assert.equal(anonymous.status, 200)
@@ -108,21 +134,39 @@ test('registration validates fields, stores hashed credentials, and never expose
     const badLogin = await postJson(`${base}/api/auth/login`, { email: 'asha@example.com', password: 'wrongpass1' })
     assert.equal(badLogin.status, 401)
     assert.equal((await badLogin.json()).error.code, 'invalid_credentials')
+    const unknownLogin = await postJson(`${base}/api/auth/login`, { email: 'unknown@example.com', password: 'forgepass1' })
+    assert.equal(unknownLogin.status, 401)
+    assert.equal((await unknownLogin.json()).error.code, 'invalid_credentials')
 
     const login = await postJson(`${base}/api/auth/login`, { email: 'ASHA@example.com', password: 'forgepass1' })
     assert.equal(login.status, 200)
     const loginCookie = cookieFrom(login)
     assert.notEqual(loginCookie, cookie)
+    const loginTokenHash = hashSessionToken(loginCookie.split('=')[1])
+    authRepository.sessions.get(loginTokenHash).expiresAt = new Date(Date.now() - 1000).toISOString()
+    const expired = await fetch(`${base}/api/auth/me`, { headers: { Cookie: loginCookie } })
+    assert.equal((await expired.json()).user, null)
+
+    const activeLogin = await postJson(`${base}/api/auth/login`, { email: 'asha@example.com', password: 'forgepass1' })
+    const activeLoginCookie = cookieFrom(activeLogin)
 
     const profile = await fetch(`${base}/api/auth/profile`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Cookie: loginCookie },
-      body: JSON.stringify({ ...VALID_USER, fullName: 'Asha V.', email: 'ignored@example.com' }),
+      headers: { 'Content-Type': 'application/json', Cookie: activeLoginCookie },
+      body: JSON.stringify({
+        ...VALID_USER,
+        fullName: 'Asha V.',
+        email: 'ignored@example.com',
+        id: 'attacker-controlled',
+        passwordHash: 'attacker-controlled',
+      }),
     })
     assert.equal(profile.status, 200)
     const profileBody = await profile.json()
     assert.equal(profileBody.user.fullName, 'Asha V.')
     assert.equal(profileBody.user.email, 'asha@example.com')
+    assert.equal(profileBody.user.id, createdBody.user.id)
+    assert.equal(authRepository.accounts.get(createdBody.user.id).passwordHash, storedAccount.passwordHash)
 
     const profileAnon = await fetch(`${base}/api/auth/profile`, {
       method: 'PUT',
@@ -136,11 +180,13 @@ test('registration validates fields, stores hashed credentials, and never expose
     assert.equal(forgot.status, 501)
     assert.equal((await forgot.json()).error.code, 'password_reset_unavailable')
 
-    const logout = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { Cookie: loginCookie } })
+    const logout = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { Cookie: activeLoginCookie } })
     assert.equal(logout.status, 200)
     assert.match(logout.headers.getSetCookie()[0], /Max-Age=0/)
-    const meAfterLogout = await fetch(`${base}/api/auth/me`, { headers: { Cookie: loginCookie } })
+    const meAfterLogout = await fetch(`${base}/api/auth/me`, { headers: { Cookie: activeLoginCookie } })
     assert.equal((await meAfterLogout.json()).user, null)
+    const repeatedLogout = await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { Cookie: activeLoginCookie } })
+    assert.equal(repeatedLogout.status, 200)
   } finally {
     await close()
   }
@@ -254,9 +300,10 @@ test('orders require an account, recompute prices, and keep gift delivery separa
   }
 })
 
-test('accounts and orders persist on disk across server restarts', async () => {
+test('session lookup survives API recreation through the shared repository while orders remain file-backed', async () => {
   const dataDir = makeDataDir()
-  let server = await startServer(dataDir)
+  const authRepository = createMemoryAuthRepository()
+  let server = await startServer(dataDir, authRepository)
   let cookie
   try {
     const registered = await postJson(`${server.base}/api/auth/register`, VALID_USER)
@@ -271,7 +318,7 @@ test('accounts and orders persist on disk across server restarts', async () => {
     await server.close()
   }
 
-  server = await startServer(dataDir)
+  server = await startServer(dataDir, authRepository)
   try {
     const me = await (await fetch(`${server.base}/api/auth/me`, { headers: { Cookie: cookie } })).json()
     assert.equal(me.user.email, 'asha@example.com')
@@ -282,4 +329,25 @@ test('accounts and orders persist on disk across server restarts', async () => {
   } finally {
     await server.close()
   }
+})
+
+test('order file-store writes preserve legacy user and session records without authenticating from them', () => {
+  const dataDir = makeDataDir()
+  const file = join(dataDir, 'forge-db.json')
+  const legacy = {
+    users: [{ id: 'legacy-id', email: 'legacy@example.test', passwordHash: 'redacted-test-hash', passwordSalt: 'redacted-test-salt' }],
+    sessions: [{ tokenHash: 'a'.repeat(64), userId: 'legacy-id', expiresAt: '2099-01-01T00:00:00.000Z' }],
+    orders: [],
+  }
+  writeFileSync(file, JSON.stringify(legacy), 'utf8')
+  const store = createFileStore(dataDir)
+
+  store.createOrder({ id: 'order-1', userId: 'legacy-id', items: [] })
+
+  const persisted = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual(persisted.users, legacy.users)
+  assert.deepEqual(persisted.sessions, legacy.sessions)
+  assert.equal(persisted.orders.length, 1)
+  assert.equal(typeof store.findUserById, 'undefined')
+  assert.equal(typeof store.findSession, 'undefined')
 })

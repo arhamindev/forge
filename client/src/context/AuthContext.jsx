@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { authApi, getAuthApi } from '../services/auth.js'
+import { authApi } from '../services/auth.js'
 
 const AuthContext = createContext(null)
 
@@ -9,13 +9,11 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [status, setStatus] = useState('loading')
   const [bootError, setBootError] = useState('')
-  const [accountOpen, setAccountOpen] = useState(false)
-  const [authView, setAuthView] = useState('login')
 
   const refreshUser = useCallback(async () => {
-    setStatus('loading')
+    setStatus((current) => current === 'ready' ? current : 'loading')
     try {
-      const data = await (await getAuthApi()).me()
+      const data = await authApi.me()
       setUser(data?.user ?? null)
       setBootError('')
       setStatus('ready')
@@ -30,7 +28,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const controller = new AbortController()
     let active = true
-    getAuthApi().then((api) => api.me(controller.signal))
+    authApi.me(controller.signal)
       .then((data) => {
         if (!active) return
         setUser(data?.user ?? null)
@@ -48,15 +46,8 @@ export function AuthProvider({ children }) {
     }
   }, [])
 
-  const openAuth = useCallback((view = 'login') => {
-    setAuthView(view)
-    setAccountOpen(true)
-  }, [])
-  const openAccount = useCallback(() => setAccountOpen(true), [])
-  const closeAccount = useCallback(() => setAccountOpen(false), [])
-
   const login = useCallback(async (credentials) => {
-    const data = await (await getAuthApi()).login(credentials)
+    const data = await authApi.login(credentials)
     setUser(data.user)
     setBootError('')
     setStatus('ready')
@@ -64,9 +55,6 @@ export function AuthProvider({ children }) {
   }, [])
 
   const register = useCallback(async (payload) => {
-    if (import.meta.env.DEV) {
-      throw new Error('Account creation is not connected in the development preview. Use the demo credentials instead.')
-    }
     const data = await authApi.register(payload)
     setUser(data.user)
     setBootError('')
@@ -75,42 +63,36 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
-    await (await getAuthApi()).logout()
+    await authApi.logout()
     setUser(null)
+    setBootError('')
+    setStatus('ready')
   }, [])
 
   const updateProfile = useCallback(async (payload) => {
-    if (import.meta.env.DEV) {
-      const updated = { ...user, ...payload }
-      setUser(updated)
-      return updated
-    }
     const data = await authApi.updateProfile(payload)
     setUser(data.user)
     return data.user
-  }, [user])
+  }, [])
 
   const applyUser = useCallback((nextUser) => {
-    if (nextUser) setUser(nextUser)
+    if (!nextUser) return
+    setUser(nextUser)
+    setBootError('')
+    setStatus('ready')
   }, [])
 
   const value = useMemo(() => ({
     user,
     status,
     bootError,
-    accountOpen,
-    authView,
-    openAuth,
-    openAccount,
-    closeAccount,
-    setAuthView,
     refreshUser,
     login,
     register,
     logout,
     updateProfile,
     applyUser,
-  }), [user, status, bootError, accountOpen, authView, openAuth, openAccount, closeAccount, refreshUser, login, register, logout, updateProfile, applyUser])
+  }), [user, status, bootError, refreshUser, login, register, logout, updateProfile, applyUser])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

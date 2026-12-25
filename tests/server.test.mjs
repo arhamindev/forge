@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createForgeServer } from '../server/src/server.js'
 import { startServer as startAppServer } from '../server/src/app.js'
 import { createCatalogPool } from './helpers/catalogPool.mjs'
+import { createMemoryAuthRepository } from './helpers/memoryAuthRepository.mjs'
 
 const CATALOG = JSON.parse(readFileSync(new URL('../client/src/data/parts.json', import.meta.url), 'utf8'))
 
@@ -151,66 +152,21 @@ test('API validates payloads, methods, routes, CORS, and body size', async () =>
   }
 })
 
-test('development login is in-memory, unavailable in production, and reset when the API restarts', async () => {
-  const unavailable = await startServer({ env: {} })
-  try {
-    const response = await fetch(`${unavailable.base}/api/dev/session`)
-    assert.equal(response.status, 404)
-  } finally {
-    await unavailable.close()
-  }
-
-  const development = await startServer({ env: { FORGE_DEV_AUTH: 'true' } })
-  let sessionCookie
-  try {
-    const rejected = await fetch(`${development.base}/api/dev/session`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'person@example.com', password: 'wrong-password' }),
-    })
-    assert.equal(rejected.status, 401)
-
-    const login = await fetch(`${development.base}/api/dev/session`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'demo@forge.local', password: 'forge-demo' }),
-    })
-    assert.equal(login.status, 200)
-    assert.equal((await login.json()).user.email, 'demo@forge.local')
-    const cookieHeader = login.headers.get('set-cookie')
-    assert.match(cookieHeader, /HttpOnly/i)
-    assert.match(cookieHeader, /SameSite=Lax/i)
-    sessionCookie = cookieHeader.split(';')[0]
-
-    const current = await fetch(`${development.base}/api/dev/session`, { headers: { Cookie: sessionCookie } })
-    assert.equal((await current.json()).user.fullName, 'Alex Morgan')
-
-    const logout = await fetch(`${development.base}/api/dev/session/logout`, {
-      method: 'POST',
-      headers: { Cookie: sessionCookie, 'Content-Type': 'application/json' },
-      body: '{}',
-    })
-    assert.equal(logout.status, 200)
-    const afterLogout = await fetch(`${development.base}/api/dev/session`, { headers: { Cookie: sessionCookie } })
-    assert.equal((await afterLogout.json()).user, null)
-  } finally {
-    await development.close()
-  }
-
-  const production = await startServer({ env: { NODE_ENV: 'production', FORGE_DEV_AUTH: 'true' } })
-  try {
-    const response = await fetch(`${production.base}/api/dev/session`)
-    assert.equal(response.status, 404)
-  } finally {
-    await production.close()
-  }
-
-  const restarted = await startServer({ env: { FORGE_DEV_AUTH: 'true' } })
-  try {
-    const response = await fetch(`${restarted.base}/api/dev/session`, { headers: { Cookie: sessionCookie } })
-    assert.equal((await response.json()).user, null)
-  } finally {
-    await restarted.close()
+test('development mock authentication routes are unavailable regardless of environment flags', async () => {
+  for (const env of [{}, { FORGE_DEV_AUTH: 'true' }, { NODE_ENV: 'production', FORGE_DEV_AUTH: 'true' }]) {
+    const { base, close } = await startServer({ env })
+    try {
+      for (const [method, path] of [
+        ['GET', '/api/dev/session'],
+        ['POST', '/api/dev/session'],
+        ['POST', '/api/dev/session/logout'],
+      ]) {
+        const response = await fetch(`${base}${path}`, { method })
+        assert.equal(response.status, 404, `${method} ${path} should not be registered`)
+      }
+    } finally {
+      await close()
+    }
   }
 })
 
@@ -221,6 +177,109 @@ test('CORS_ORIGIN can replace the default dev allowlist', async () => {
     assert.equal(allowed.headers.get('access-control-allow-origin'), 'https://allowed.example')
     const denied = await fetch(`${base}/api/health`, { headers: { Origin: 'http://localhost:5173' } })
     assert.equal(denied.headers.get('access-control-allow-origin'), null)
+  } finally {
+    await close()
+  }
+})
+
+test('wildcard CORS does not grant credentialed access to arbitrary origins', async () => {
+  const { base, close } = await startServer({
+    env: { CORS_ORIGIN: '*' },
+    authRepository: createMemoryAuthRepository(),
+  })
+  try {
+    const response = await fetch(`${base}/api/auth/me`, {
+      headers: { Origin: 'https://untrusted.example', Cookie: 'forge_session=opaque' },
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('access-control-allow-origin'), null)
+    assert.equal(response.headers.get('access-control-allow-credentials'), null)
+
+    const mutation = await fetch(`${base}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Origin: 'https://untrusted.example' },
+    })
+    assert.equal(mutation.status, 403)
+    assert.equal((await mutation.json()).error.code, 'untrusted_origin')
+  } finally {
+    await close()
+  }
+})
+
+test('production authentication cookies are Secure by default', async () => {
+  const { base, close } = await startServer({
+    env: { NODE_ENV: 'production' },
+    authRepository: createMemoryAuthRepository(),
+  })
+  try {
+    const response = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Production Test',
+        email: 'production-test@example.com',
+        phone: '+1 555 010 0123',
+        country: 'United States',
+        city: 'Austin',
+        areaCode: '78701',
+        address: '12 Cedar Lane',
+        password: 'forgepass1',
+        confirmPassword: 'forgepass1',
+      }),
+    })
+    assert.equal(response.status, 201)
+    assert.match(response.headers.get('set-cookie'), /;\s*Secure(?:;|$)/i)
+  } finally {
+    await close()
+  }
+})
+
+test('cookie-authenticated mutation routes reject untrusted browser origins', async () => {
+  const { base, close } = await startServer({
+    env: {},
+    authRepository: createMemoryAuthRepository(),
+  })
+  try {
+    const denied = await fetch(`${base}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example' },
+    })
+    assert.equal(denied.status, 403)
+    assert.equal((await denied.json()).error.code, 'untrusted_origin')
+
+    const sameOrigin = await fetch(`${base}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Origin: base },
+    })
+    assert.equal(sameOrigin.status, 200)
+
+    const configuredDevOrigin = await fetch(`${base}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Origin: 'http://localhost:5173' },
+    })
+    assert.equal(configuredDevOrigin.status, 200)
+
+    const nonBrowser = await fetch(`${base}/api/auth/logout`, { method: 'POST' })
+    assert.equal(nonBrowser.status, 200)
+  } finally {
+    await close()
+  }
+})
+
+test('authentication fails closed when no PostgreSQL-backed repository is available', async () => {
+  const { base, close } = await startServer({ env: {}, dbPool: null, authRepository: null })
+  try {
+    const health = await fetch(`${base}/api/health`)
+    assert.equal(health.status, 200)
+
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'person@example.com', password: 'validpass1' }),
+    })
+    assert.equal(login.status, 503)
+    assert.equal((await login.json()).error.code, 'auth_unavailable')
+    assert.equal(login.headers.get('set-cookie'), null)
   } finally {
     await close()
   }

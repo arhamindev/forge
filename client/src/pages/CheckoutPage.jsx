@@ -144,15 +144,11 @@ function CheckoutEmpty() {
 }
 
 function CheckoutAuthGate({ lines, itemCount, subtotal }) {
-  const { authView } = useAuth()
-  const initialView = authView === 'signup' || authView === 'forgot' ? authView : 'login'
   return (
     <div className="checkout-layout">
       <div className="checkout-main">
         <div className="checkout-auth panel">
           <AuthPanel
-            key={initialView}
-            initialView={initialView}
             notice="Log in or create an account to continue to checkout. Your cart is saved and will be waiting for you."
           />
         </div>

@@ -470,6 +470,10 @@
   font: 500 11px/1.5 var(--font-body);
 }
 
+.account-feedback--error {
+  color: var(--color-error);
+}
+
 .account-feedback--global {
   margin-bottom: 18px;
 }

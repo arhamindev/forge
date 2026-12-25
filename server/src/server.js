@@ -3,8 +3,9 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveApiRoute } from './routes/apiRoutes.js'
-import { applyCors, HttpError, sendJson } from './middleware/http.js'
+import { applyCors, HttpError, isTrustedRequestOrigin, sendJson } from './middleware/http.js'
 import { createFileStore, resolveDataDir } from './store/fileStore.js'
+import { createAuthRepository } from './services/authRepository.js'
 
 const DEFAULT_DIST_DIR = fileURLToPath(new URL('../../client/dist', import.meta.url))
 
@@ -111,11 +112,23 @@ function serveStatic(req, res, distDir) {
   sendText(res, 503, 'The FORGE client build was not found. Run "npm run build" in the project root, or use "npm run dev" for the Vite development server.')
 }
 
-export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.env, dbPool = null } = {}) {
+const csrfProtectedPaths = new Set([
+  '/api/auth/register',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/auth/profile',
+  '/api/orders',
+])
+
+export function createForgeServer({
+  distDir = DEFAULT_DIST_DIR,
+  env = process.env,
+  dbPool = null,
+  authRepository: providedAuthRepository = null,
+} = {}) {
   const store = createFileStore(resolveDataDir(env))
-  const devAuthEnabled = String(env.NODE_ENV || '').toLowerCase() !== 'production' && env.FORGE_DEV_AUTH === 'true'
-  const devSessions = devAuthEnabled ? new Map() : null
-  const context = { env, store, dbPool, devSessions }
+  const authRepository = providedAuthRepository ?? (dbPool ? createAuthRepository(dbPool) : null)
+  const context = { env, store, dbPool, authRepository }
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost')
@@ -129,7 +142,7 @@ export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.en
       }
 
       if (pathname === '/api' || pathname.startsWith('/api/')) {
-        const match = resolveApiRoute(req.method, pathname, { devAuthEnabled })
+        const match = resolveApiRoute(req.method, pathname)
         if (match.status === 'not-found') {
           sendJson(res, 404, { error: { code: 'not_found', message: 'API route not found.' } })
           return
@@ -142,6 +155,9 @@ export function createForgeServer({ distDir = DEFAULT_DIST_DIR, env = process.en
             { Allow: match.allowed.join(', ') },
           )
           return
+        }
+        if (csrfProtectedPaths.has(pathname) && !isTrustedRequestOrigin(req, env)) {
+          throw new HttpError(403, 'untrusted_origin', 'This request origin is not allowed.')
         }
         await match.handler(req, res, { ...context, params: match.params })
         return

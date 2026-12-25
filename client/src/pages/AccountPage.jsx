@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -8,36 +8,24 @@ import {
   ChevronRight,
   CircleAlert,
   Cpu,
-  Eye,
-  EyeOff,
-  FileText,
   Globe2,
-  KeyRound,
   LayoutDashboard,
   LogOut,
-  Mail,
   MapPin,
-  Monitor,
   Package,
   Pencil,
-  Plus,
   Save,
   Shield,
   ShoppingBag,
-  Trash2,
   UserRound,
   X,
 } from 'lucide-react'
-import { BUILD_SLOTS } from '@shared/buildEngine.js'
 import { useAuth } from '../context/AuthContext.jsx'
-import { useBuild } from '../context/BuildContext.jsx'
-import { useCatalog } from '../context/CatalogContext.jsx'
+import { authApi } from '../services/auth.js'
+import { validateDeliveryFields, validateEmail } from '../lib/validate.js'
 import {
   ACCOUNT_COUNTRIES,
   ACCOUNT_CURRENCIES,
-  DEMO_ADDRESSES,
-  DEMO_BUILDS,
-  DEMO_ORDERS,
 } from '../data/accountDemoData.js'
 import FormField from '../components/FormField.jsx'
 import './AccountPage.css'
@@ -52,16 +40,6 @@ const SECTIONS = [
   { id: 'preferences', label: 'Preferences', icon: Bell },
 ]
 
-const EMPTY_ADDRESS = {
-  fullName: '',
-  phone: '',
-  country: 'United States',
-  city: '',
-  postalCode: '',
-  street: '',
-  isDefault: false,
-}
-
 const INITIAL_PREFERENCES = {
   country: 'United States',
   currency: 'USD',
@@ -70,8 +48,6 @@ const INITIAL_PREFERENCES = {
   orderUpdates: true,
   securityAlerts: true,
 }
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function firstName(value) {
   return String(value || '').trim().split(/\s+/)[0] || 'there'
@@ -86,25 +62,18 @@ function price(value) {
 }
 
 function dateLabel(value) {
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${value}T12:00:00`))
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? 'Date unavailable'
+    : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date)
 }
 
 function text(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-function buildParts(configuration, partsById) {
-  return BUILD_SLOTS
-    .map((slot) => partsById.get(configuration?.[slot.key]))
-    .filter(Boolean)
-}
-
-function buildTotal(configuration, partsById) {
-  return buildParts(configuration, partsById).reduce((total, part) => total + Number(part.price || 0), 0)
-}
-
-function orderTotal(order, partsById) {
-  return order.items.reduce((total, item) => total + Number(partsById.get(item.partId)?.price || 0) * item.quantity, 0)
+function orderTotal(order) {
+  return Number(order.subtotal) || 0
 }
 
 function AccountField({ id, label, value, onChange, error, ...props }) {
@@ -133,15 +102,6 @@ function PageTitle({ eyebrow, title, description, action }) {
   )
 }
 
-function DemoNotice() {
-  return (
-    <div className="account-demo-note" role="note">
-      <span className="account-demo-note__mark" aria-hidden="true">i</span>
-      <p>Preview experience — build, address and order entries are samples. Your profile uses the account shown here; edits are not saved to a backend.</p>
-    </div>
-  )
-}
-
 function EmptyState({ icon: Icon, title, children, action }) {
   return (
     <div className="account-empty">
@@ -153,68 +113,95 @@ function EmptyState({ icon: Icon, title, children, action }) {
   )
 }
 
-function ProfileSection({ profile, setProfile, onSaved }) {
+function ProfileSection({ user, updateProfile }) {
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(profile)
+  const [draft, setDraft] = useState(user)
   const [errors, setErrors] = useState({})
   const [feedback, setFeedback] = useState('')
+  const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   function update(field, value) {
     setDraft((current) => ({ ...current, [field]: value }))
-    setErrors((current) => ({ ...current, [field]: '' }))
+    setErrors((current) => {
+      if (!current[field]) return current
+      const next = { ...current }
+      delete next[field]
+      return next
+    })
     setFeedback('')
+    setFormError('')
   }
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault()
-    const nextErrors = {}
-    if (text(draft.fullName).length < 2) nextErrors.fullName = 'Enter your full name.'
-    if (!EMAIL_PATTERN.test(text(draft.email))) nextErrors.email = 'Enter a valid email address.'
-    if (text(draft.phone) && !/^[+()\d\s.-]{7,24}$/.test(text(draft.phone))) nextErrors.phone = 'Enter a valid phone number.'
+    if (saving) return
+    const nextErrors = validateDeliveryFields(draft)
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors)
       return
     }
-    const saved = { ...draft, fullName: text(draft.fullName), email: text(draft.email).toLowerCase(), phone: text(draft.phone) }
-    setProfile(saved)
-    setEditing(false)
+    setSaving(true)
     setErrors({})
-    setFeedback('Your preview profile has been updated for this visit.')
-    onSaved?.(saved)
+    setFormError('')
+    setFeedback('')
+    const payload = {
+      fullName: text(draft.fullName),
+      phone: text(draft.phone),
+      country: text(draft.country),
+      city: text(draft.city),
+      areaCode: text(draft.areaCode),
+      address: text(draft.address),
+    }
+    try {
+      await updateProfile(payload)
+      setEditing(false)
+      setFeedback('Your profile was updated.')
+    } catch (error) {
+      if (error?.fields) setErrors(error.fields)
+      setFormError(error?.message || 'We could not save your profile. Please try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
     <section className="account-section">
-      <PageTitle eyebrow="Your account" title="Personal information" description="Manage the details shown in your FORGE account preview." />
+      <PageTitle eyebrow="Your account" title="Personal information" description="Manage the profile and delivery details saved to your FORGE account." />
       {feedback && <p className="account-feedback" role="status"><Check size={16} />{feedback}</p>}
+      {formError && <p className="account-feedback account-feedback--error" role="alert"><CircleAlert size={16} />{formError}</p>}
       <form className="account-panel-card account-profile-form" onSubmit={save} noValidate>
         <div className="account-panel-card__heading">
           <div>
             <h2>Profile details</h2>
-            <p>Your contact information for this demonstration.</p>
+            <p>Changes are saved to your account through FORGE.</p>
           </div>
           {!editing && (
-            <button type="button" className="account-text-action" onClick={() => { setDraft(profile); setEditing(true); setFeedback('') }}>
+            <button type="button" className="account-text-action" onClick={() => { setDraft(user); setEditing(true); setFeedback(''); setFormError('') }}>
               <Pencil size={15} /> Edit information
             </button>
           )}
         </div>
         <div className="account-form-grid">
-          <AccountField id="profile-full-name" label="Full name" autoComplete="name" value={editing ? draft.fullName : profile.fullName} onChange={(value) => update('fullName', value)} error={editing ? errors.fullName : ''} disabled={!editing} />
-          <AccountField id="profile-email" label="Email address" type="email" autoComplete="email" value={editing ? draft.email : profile.email} onChange={(value) => update('email', value)} error={editing ? errors.email : ''} disabled={!editing} />
-          <AccountField id="profile-phone" label="Phone number" type="tel" autoComplete="tel" value={editing ? draft.phone : profile.phone} onChange={(value) => update('phone', value)} error={editing ? errors.phone : ''} disabled={!editing} />
+          <AccountField id="profile-full-name" label="Full name" autoComplete="name" value={editing ? draft.fullName ?? '' : user.fullName ?? ''} onChange={(value) => update('fullName', value)} error={editing ? errors.fullName : ''} disabled={!editing || saving} />
+          <AccountField id="profile-email" label="Email address" type="email" autoComplete="email" value={user.email ?? ''} disabled readOnly />
+          <AccountField id="profile-phone" label="Phone number" type="tel" autoComplete="tel" value={editing ? draft.phone ?? '' : user.phone ?? ''} onChange={(value) => update('phone', value)} error={editing ? errors.phone : ''} disabled={!editing || saving} />
           <label className="form-field">
             <span className="field-label">Country</span>
-            <select className="input" value={editing ? draft.country : profile.country} onChange={(event) => update('country', event.target.value)} disabled={!editing}>
-              {profile.country && !ACCOUNT_COUNTRIES.includes(profile.country) && <option value={profile.country}>{profile.country}</option>}
+            <select className="input" value={editing ? draft.country ?? '' : user.country ?? ''} onChange={(event) => update('country', event.target.value)} disabled={!editing || saving}>
+              {user.country && !ACCOUNT_COUNTRIES.includes(user.country) && <option value={user.country}>{user.country}</option>}
               {ACCOUNT_COUNTRIES.map((country) => <option key={country}>{country}</option>)}
             </select>
+            {editing && errors.country && <span className="form-field__error" role="alert">{errors.country}</span>}
           </label>
+          <AccountField id="profile-city" label="City" autoComplete="address-level2" value={editing ? draft.city ?? '' : user.city ?? ''} onChange={(value) => update('city', value)} error={editing ? errors.city : ''} disabled={!editing || saving} />
+          <AccountField id="profile-area-code" label="City / area code" autoComplete="postal-code" value={editing ? draft.areaCode ?? '' : user.areaCode ?? ''} onChange={(value) => update('areaCode', value)} error={editing ? errors.areaCode : ''} disabled={!editing || saving} />
+          <AccountField id="profile-address" label="Complete delivery address" value={editing ? draft.address ?? '' : user.address ?? ''} onChange={(value) => update('address', value)} error={editing ? errors.address : ''} disabled={!editing || saving} multiline wide />
         </div>
         {editing && (
           <div className="account-form-actions">
-            <button type="submit" className="btn btn--primary btn--sm"><Save size={15} /> Save changes</button>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { setDraft(profile); setErrors({}); setEditing(false) }}>Cancel</button>
+            <button type="submit" className="btn btn--primary btn--sm" disabled={saving}>{saving ? 'Saving…' : <><Save size={15} /> Save changes</>}</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => { setDraft(user); setErrors({}); setFormError(''); setEditing(false) }} disabled={saving}>Cancel</button>
           </div>
         )}
       </form>
@@ -222,328 +209,150 @@ function ProfileSection({ profile, setProfile, onSaved }) {
   )
 }
 
-function AddressForm({ draft, errors, onChange, onSave, onCancel, editing }) {
-  const fields = [
-    { key: 'fullName', label: 'Full name', autoComplete: 'name' },
-    { key: 'phone', label: 'Phone number', autoComplete: 'tel', type: 'tel' },
-    { key: 'street', label: 'Street address', autoComplete: 'street-address', wide: true },
-    { key: 'city', label: 'City', autoComplete: 'address-level2' },
-    { key: 'postalCode', label: 'Postal code', autoComplete: 'postal-code' },
-  ]
-  return (
-    <form className="account-panel-card account-address-form" onSubmit={onSave} noValidate>
-      <div className="account-panel-card__heading">
-        <div><h2>{editing ? 'Edit address' : 'Add an address'}</h2><p>All fields are kept in this preview only.</p></div>
-        <button type="button" className="icon-btn" onClick={onCancel} aria-label="Close address form"><X size={17} /></button>
-      </div>
-      <div className="account-form-grid">
-        {fields.map((field) => (
-          <AccountField
-            key={field.key}
-            id={`address-${field.key}`}
-            label={field.label}
-            autoComplete={field.autoComplete}
-            type={field.type}
-            value={draft[field.key]}
-            onChange={(value) => onChange(field.key, value)}
-            error={errors[field.key]}
-            wide={field.wide}
-          />
-        ))}
-        <label className="form-field">
-          <span className="field-label">Country</span>
-          <select className="input" value={draft.country} onChange={(event) => onChange('country', event.target.value)}>
-            {ACCOUNT_COUNTRIES.map((country) => <option key={country}>{country}</option>)}
-          </select>
-        </label>
-      </div>
-      <div className="account-form-actions">
-        <button type="submit" className="btn btn--primary btn--sm"><Save size={15} /> Save address</button>
-        <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>Cancel</button>
-      </div>
-    </form>
-  )
-}
-
-function AddressSection({ addresses, setAddresses }) {
-  const [draft, setDraft] = useState(null)
-  const [editingId, setEditingId] = useState(null)
-  const [errors, setErrors] = useState({})
-  const [deleteId, setDeleteId] = useState(null)
-  const [feedback, setFeedback] = useState('')
-
-  function openForm(address = null) {
-    setEditingId(address?.id ?? null)
-    setDraft(address ? { ...address } : { ...EMPTY_ADDRESS })
-    setErrors({})
-    setFeedback('')
-  }
-
-  function update(field, value) {
-    setDraft((current) => ({ ...current, [field]: value }))
-    setErrors((current) => ({ ...current, [field]: '' }))
-  }
-
-  function save(event) {
-    event.preventDefault()
-    const nextErrors = {}
-    if (text(draft.fullName).length < 2) nextErrors.fullName = 'Enter a full name.'
-    const digits = text(draft.phone).replace(/\D/g, '')
-    if (digits.length < 7 || digits.length > 15) nextErrors.phone = 'Enter a phone number with 7–15 digits.'
-    if (text(draft.street).length < 6) nextErrors.street = 'Enter a complete street address.'
-    if (text(draft.city).length < 2) nextErrors.city = 'Enter a city.'
-    if (!text(draft.postalCode)) nextErrors.postalCode = 'Enter a postal code.'
-    if (Object.keys(nextErrors).length) {
-      setErrors(nextErrors)
-      return
-    }
-    const saved = { ...draft, fullName: text(draft.fullName), street: text(draft.street), city: text(draft.city), postalCode: text(draft.postalCode) }
-    setAddresses((current) => {
-      const withDefault = saved.isDefault ? current.map((address) => ({ ...address, isDefault: false })) : current
-      if (editingId) return withDefault.map((address) => address.id === editingId ? saved : address)
-      const nextAddress = { ...saved, id: `address-${Date.now()}`, isDefault: current.length === 0 || saved.isDefault }
-      return [...withDefault, nextAddress]
-    })
-    setDraft(null)
-    setEditingId(null)
-    setFeedback(editingId ? 'Address updated in this preview.' : 'Address added to this preview.')
-  }
-
-  function setDefault(id) {
-    setAddresses((current) => current.map((address) => ({ ...address, isDefault: address.id === id })))
-    setFeedback('Default delivery address updated for this visit.')
-  }
-
-  function removeAddress() {
-    const remaining = addresses.filter((address) => address.id !== deleteId)
-    if (!remaining.some((address) => address.isDefault) && remaining[0]) remaining[0] = { ...remaining[0], isDefault: true }
-    setAddresses(remaining)
-    setDeleteId(null)
-    setFeedback('Address removed from this preview.')
-  }
+function AddressSection({ user, onEditProfile }) {
+  const hasSavedAddress = Boolean(text(user.address))
 
   return (
     <section className="account-section">
-      <PageTitle
-        eyebrow="Delivery"
-        title="Addresses"
-        description="Keep delivery destinations organized for your next build."
-        action={<button type="button" className="btn btn--secondary btn--sm" onClick={() => openForm()}><Plus size={16} /> Add address</button>}
-      />
-      {feedback && <p className="account-feedback" role="status"><Check size={16} />{feedback}</p>}
-      {draft && <AddressForm draft={draft} errors={errors} onChange={update} onSave={save} onCancel={() => setDraft(null)} editing={Boolean(editingId)} />}
-      {addresses.length === 0 && !draft ? (
-        <EmptyState icon={MapPin} title="No saved addresses">Add a delivery address to keep it ready for checkout.</EmptyState>
+      <PageTitle eyebrow="Delivery" title="Addresses" description="The account service currently stores delivery details as part of your profile, not as a separate address book." />
+      {hasSavedAddress ? (
+        <article className="account-panel-card account-address-card">
+          <div className="account-address-card__top">
+            <div><h2>{user.fullName}</h2><span className="account-tag">Saved profile address</span></div>
+          </div>
+          <address>
+            {user.address}<br />
+            {[user.city, user.areaCode].filter(Boolean).join(', ')}<br />
+            {user.country}
+          </address>
+          {user.phone && <p className="account-address-card__phone">{user.phone}</p>}
+          <button type="button" className="account-text-action" onClick={onEditProfile}>Edit delivery details <ChevronRight size={15} /></button>
+        </article>
       ) : (
-        <div className="account-address-list">
-          {addresses.map((address) => (
-            <article className="account-panel-card account-address-card" key={address.id}>
-              <div className="account-address-card__top">
-                <div>
-                  <h2>{address.fullName}</h2>
-                  {address.isDefault && <span className="account-tag account-tag--accent">Default</span>}
-                </div>
-                <div className="account-inline-actions">
-                  <button type="button" className="icon-btn" aria-label={`Edit ${address.fullName} address`} onClick={() => openForm(address)}><Pencil size={16} /></button>
-                  <button type="button" className="icon-btn account-icon-danger" aria-label={`Delete ${address.fullName} address`} onClick={() => setDeleteId(address.id)}><Trash2 size={16} /></button>
-                </div>
-              </div>
-              <address>{address.street}<br />{address.city}, {address.postalCode}<br />{address.country}</address>
-              <p className="account-address-card__phone">{address.phone}</p>
-              {deleteId === address.id ? (
-                <div className="account-confirm-row" role="alert">
-                  <span>Remove this address?</span>
-                  <button type="button" className="account-text-action account-text-action--danger" onClick={removeAddress}>Delete</button>
-                  <button type="button" className="account-text-action" onClick={() => setDeleteId(null)}>Keep</button>
-                </div>
-              ) : !address.isDefault && (
-                <button type="button" className="account-text-action account-address-default" onClick={() => setDefault(address.id)}>Set as default</button>
-              )}
-            </article>
-          ))}
-        </div>
-      )}
-    </section>
-  )
-}
-
-function BuildCard({ build, partsById, onView, onEdit, onDelete }) {
-  const parts = buildParts(build.configuration, partsById)
-  return (
-    <article className="account-panel-card account-build-card">
-      <div className="account-build-card__head">
-        <span className="account-build-icon"><Monitor size={19} /></span>
-        <div className="account-build-card__title">
-          <p className="account-card-kicker">{build.isCurrent ? 'CURRENT BROWSER BUILD' : 'SAVED CONFIGURATION · DEMO'}</p>
-          <h2>{build.name}</h2>
-          <p>{parts.length} components · {build.isCurrent ? 'Updated in this browser' : `Updated ${dateLabel(build.updatedAt)}`}</p>
-        </div>
-        <strong className="account-build-card__price">{price(buildTotal(build.configuration, partsById))}</strong>
-      </div>
-      <div className="account-build-components">
-        {parts.slice(0, 4).map((part) => <span key={part.id}>{part.name}</span>)}
-        {parts.length > 4 && <span>+{parts.length - 4} more</span>}
-      </div>
-      <div className="account-card-actions">
-        <button type="button" className="account-text-action" onClick={() => onView(build)}>View build <ChevronRight size={15} /></button>
-        <button type="button" className="account-text-action" onClick={() => onEdit(build)}><Pencil size={14} /> Edit build</button>
-        <button type="button" className="account-text-action account-text-action--danger" onClick={() => onDelete(build)}><Trash2 size={14} /> {build.isCurrent ? 'Clear build' : 'Delete'}</button>
-      </div>
-    </article>
-  )
-}
-
-function BuildSection({ builds, partsById, onView, onEdit, onDelete }) {
-  return (
-    <section className="account-section">
-      <PageTitle eyebrow="Your configurations" title="My builds" description="Example builds use the same component IDs and slot mapping as the PC Builder. Compatibility is not independently verified here." />
-      {builds.length ? (
-        <div className="account-build-list">
-          {builds.map((build) => <BuildCard key={build.id} build={build} partsById={partsById} onView={onView} onEdit={onEdit} onDelete={onDelete} />)}
-        </div>
-      ) : (
-        <EmptyState icon={Cpu} title="No saved builds yet">
-          Start a configuration in the builder and it will appear here as your current browser build.
-          <Link className="btn btn--secondary btn--sm" to="/builder">Open PC Builder <ArrowRight size={15} /></Link>
+        <EmptyState
+          icon={MapPin}
+          title="No saved address"
+          action={<button type="button" className="btn btn--secondary btn--sm" onClick={onEditProfile}>Add delivery details <ArrowRight size={15} /></button>}
+        >
+          No delivery address has been saved to your account. Add one in Personal Information to pre-fill checkout.
         </EmptyState>
       )}
     </section>
   )
 }
 
-function OrderStatus({ status }) {
-  return <span className={`account-order-status account-order-status--${status.toLowerCase()}`}>{status}</span>
+function BuildSection() {
+  return (
+    <section className="account-section">
+      <PageTitle eyebrow="Your configurations" title="My builds" description="Saved PC configurations are not connected to account storage yet." />
+      <EmptyState
+        icon={Cpu}
+        title="No saved builds"
+        action={<Link className="btn btn--secondary btn--sm" to="/builder">Open PC Builder <ArrowRight size={15} /></Link>}
+      >
+        Builds currently created in the PC Builder are not saved to your account. This count includes only account-backed saved builds.
+      </EmptyState>
+    </section>
+  )
 }
 
-function OrderCard({ order, partsById, onView }) {
-  const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0)
+function OrderStatus({ status }) {
+  const label = status === 'recorded' ? 'Recorded' : status
+  return <span className={`account-order-status account-order-status--${String(status).toLowerCase()}`}>{label}</span>
+}
+
+function OrderCard({ order, onView }) {
+  const itemCount = order.itemCount ?? order.items.reduce((sum, item) => sum + Number(item.qty || 1), 0)
   return (
     <article className="account-panel-card account-order-card">
       <div className="account-order-card__main">
         <div className="account-order-card__id">
           <p className="account-card-kicker">ORDER</p>
-          <h2>{order.id}</h2>
-          <p>{dateLabel(order.date)} <span aria-hidden="true">·</span> {itemCount} {itemCount === 1 ? 'item' : 'items'}</p>
+          <h2>{order.ref || order.id}</h2>
+          <p>{dateLabel(order.createdAt)} <span aria-hidden="true">·</span> {itemCount} {itemCount === 1 ? 'item' : 'items'}</p>
         </div>
         <OrderStatus status={order.status} />
-        <strong className="account-order-card__total">{price(orderTotal(order, partsById))}</strong>
+        <strong className="account-order-card__total">{price(orderTotal(order))}</strong>
         <button type="button" className="account-text-action" onClick={() => onView(order)}>View details <ChevronRight size={15} /></button>
       </div>
     </article>
   )
 }
 
-function OrderSection({ orders, partsById, onView }) {
+function OrderSection({ orders, loading, error, onRetry, onView }) {
   return (
     <section className="account-section">
-      <PageTitle eyebrow="Purchase history" title="My orders" description="A sample history for the account experience preview." />
-      {orders.length ? (
-        <div className="account-order-list">{orders.map((order) => <OrderCard key={order.id} order={order} partsById={partsById} onView={onView} />)}</div>
+      <PageTitle eyebrow="Purchase history" title="My orders" description="Orders loaded from the existing FORGE account order service." />
+      {loading ? (
+        <p className="account-muted" role="status">Loading your orders…</p>
+      ) : error ? (
+        <div className="account-panel-card" role="alert">
+          <p>{error}</p>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onRetry}>Try again</button>
+        </div>
+      ) : orders.length ? (
+        <div className="account-order-list">{orders.map((order) => <OrderCard key={order.id} order={order} onView={onView} />)}</div>
       ) : (
-        <EmptyState icon={ShoppingBag} title="No orders to show">Orders placed with FORGE will appear here.</EmptyState>
+        <EmptyState icon={ShoppingBag} title="No orders yet">Orders placed through FORGE will appear here.</EmptyState>
       )}
     </section>
   )
 }
 
-function PasswordInput({ id, label, value, onChange, autoComplete, error }) {
-  const [visible, setVisible] = useState(false)
-  return (
-    <div className={`form-field${error ? ' has-error' : ''}`}>
-      <label className="field-label" htmlFor={id}>{label}</label>
-      <div className="account-password-wrap">
-        <input id={id} className="input" type={visible ? 'text' : 'password'} value={value} onChange={(event) => onChange(event.target.value)} autoComplete={autoComplete} maxLength={128} aria-invalid={error ? 'true' : undefined} />
-        <button className="account-password-toggle" type="button" aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`} aria-pressed={visible} onClick={() => setVisible((current) => !current)}>
-          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
-        </button>
-      </div>
-      {error && <p className="form-field__error" role="alert">{error}</p>}
-    </div>
-  )
-}
-
 function SecuritySection({ userEmail }) {
-  const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' })
-  const [errors, setErrors] = useState({})
+  const [email, setEmail] = useState(userEmail || '')
+  const [emailError, setEmailError] = useState('')
+  const [formError, setFormError] = useState('')
   const [feedback, setFeedback] = useState('')
-  const [resetMode, setResetMode] = useState('closed')
-  const [resetEmail, setResetEmail] = useState(userEmail || '')
-  const [resetError, setResetError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
-  function submitPassword(event) {
+  async function submitReset(event) {
     event.preventDefault()
-    const nextErrors = {}
-    if (!passwords.current) nextErrors.current = 'Enter your current password.'
-    if (passwords.next.length < 8 || !/[A-Za-z]/.test(passwords.next) || !/\d/.test(passwords.next)) nextErrors.next = 'Use at least 8 characters, including a letter and a number.'
-    if (passwords.confirm !== passwords.next) nextErrors.confirm = 'The passwords do not match.'
-    setErrors(nextErrors)
-    setFeedback('')
-    if (Object.keys(nextErrors).length) return
-    setPasswords({ current: '', next: '', confirm: '' })
-    setFeedback('Password update preview complete. No account password was changed.')
-  }
-
-  function submitReset(event) {
-    event.preventDefault()
-    if (!EMAIL_PATTERN.test(text(resetEmail))) {
-      setResetError('Enter a valid email address.')
+    if (submitting) return
+    const validationError = validateEmail(email)
+    if (validationError) {
+      setEmailError(validationError)
       return
     }
-    setResetError('')
-    setResetMode('sent')
-  }
-
-  if (resetMode !== 'closed') {
-    return (
-      <section className="account-section">
-        <PageTitle eyebrow="Account security" title={resetMode === 'sent' ? 'Check your inbox' : 'Reset password'} description={resetMode === 'sent' ? 'This is a confirmation screen only; no message was sent.' : 'Enter an email to preview the password reset flow.'} />
-        <div className="account-panel-card account-reset-card">
-          {resetMode === 'sent' ? (
-            <>
-              <span className="account-large-icon"><Mail size={21} /></span>
-              <h2>Reset request previewed</h2>
-              <p>A real reset email is not sent by this demonstration.</p>
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setResetMode('closed')}>Back to security</button>
-            </>
-          ) : (
-            <form className="account-reset-form" onSubmit={submitReset} noValidate>
-              <label className="form-field">
-                <span className="field-label">Email address</span>
-                <input className="input" type="email" autoComplete="email" value={resetEmail} onChange={(event) => { setResetEmail(event.target.value); setResetError('') }} aria-invalid={resetError ? 'true' : undefined} />
-                {resetError && <span className="form-field__error">{resetError}</span>}
-              </label>
-              <p className="account-subtle-note">Email delivery is not configured in this preview.</p>
-              <div className="account-form-actions">
-                <button type="submit" className="btn btn--primary btn--sm">Continue</button>
-                <button type="button" className="btn btn--ghost btn--sm" onClick={() => setResetMode('closed')}>Cancel</button>
-              </div>
-            </form>
-          )}
-        </div>
-      </section>
-    )
+    setEmailError('')
+    setFormError('')
+    setFeedback('')
+    setSubmitting(true)
+    try {
+      const data = await authApi.forgotPassword({ email: text(email).toLowerCase() })
+      setFeedback(data?.message || 'The password reset request was accepted by the account service.')
+    } catch (error) {
+      setFormError(error?.message || 'The account service could not process the reset request.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
     <section className="account-section">
-      <PageTitle eyebrow="Account security" title="Security" description="Password controls are interactive previews and do not update a real credential." />
+      <PageTitle eyebrow="Account security" title="Security" description="Password changes are not currently exposed by the FORGE account API." />
       {feedback && <p className="account-feedback" role="status"><Check size={16} />{feedback}</p>}
-      <form className="account-panel-card account-security-form" onSubmit={submitPassword} noValidate>
+      {formError && <p className="account-feedback account-feedback--error" role="alert"><CircleAlert size={16} />{formError}</p>}
+      <form className="account-panel-card account-security-form" onSubmit={submitReset} noValidate>
         <div className="account-panel-card__heading">
-          <div><h2>Change password</h2><p>Choose a strong password for your account.</p></div>
-          <KeyRound size={20} className="account-panel-heading-icon" />
+          <div><h2>Request a password reset</h2><p>The account service handles reset availability and feedback.</p></div>
+          <Shield size={20} className="account-panel-heading-icon" />
         </div>
-        <div className="account-form-grid account-form-grid--single">
-          <PasswordInput id="password-current" label="Current password" autoComplete="current-password" value={passwords.current} onChange={(value) => { setPasswords((current) => ({ ...current, current: value })); setErrors((current) => ({ ...current, current: '' })) }} error={errors.current} />
-          <PasswordInput id="password-new" label="New password" autoComplete="new-password" value={passwords.next} onChange={(value) => { setPasswords((current) => ({ ...current, next: value })); setErrors((current) => ({ ...current, next: '' })) }} error={errors.next} />
-          <PasswordInput id="password-confirm" label="Confirm new password" autoComplete="new-password" value={passwords.confirm} onChange={(value) => { setPasswords((current) => ({ ...current, confirm: value })); setErrors((current) => ({ ...current, confirm: '' })) }} error={errors.confirm} />
-        </div>
+        <AccountField
+          id="account-reset-email"
+          label="Email address"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(value) => { setEmail(value); setEmailError(''); setFormError(''); setFeedback('') }}
+          error={emailError}
+          disabled={submitting}
+        />
         <div className="account-form-actions">
-          <button type="submit" className="btn btn--primary btn--sm"><Shield size={15} /> Preview password change</button>
-          <button type="button" className="account-text-action" onClick={() => { setResetMode('form'); setResetEmail(userEmail || '') }}>Forgot password?</button>
+          <button type="submit" className="btn btn--primary btn--sm" disabled={submitting}>{submitting ? 'Sending…' : 'Request reset'}</button>
         </div>
       </form>
-      <div className="account-security-footnote"><CircleAlert size={16} /><p>Forgot-password screens are for demonstration only. No reset email is sent and no password is changed.</p></div>
+      <div className="account-security-footnote"><CircleAlert size={16} /><p>The current server may report that password reset is unavailable. The account page does not claim that a password or email was changed.</p></div>
     </section>
   )
 }
@@ -597,45 +406,43 @@ function PreferencesSection({ preferences, setPreferences }) {
   )
 }
 
-function OverviewSection({ user, builds, orders, partsById, onNavigate, onViewOrder, onViewBuild }) {
+function OverviewSection({ user, orders, ordersLoading, ordersError, onNavigate, onViewOrder, onRetryOrders }) {
   const recentOrder = orders[0]
-  const recentBuild = builds[0]
   return (
     <section className="account-section account-overview">
       <PageTitle eyebrow="Account overview" title={`Good to see you, ${firstName(user?.fullName)}.`} description="Your FORGE account at a glance." />
-      <DemoNotice />
       <div className="account-stat-grid">
         <button type="button" className="account-stat" onClick={() => onNavigate('builds')}>
-          <span className="account-stat__label"><Cpu size={15} /> Saved builds</span><strong>{builds.length}</strong><span>Open your configurations <ArrowRight size={14} /></span>
+          <span className="account-stat__label"><Cpu size={15} /> Saved builds</span><strong>0</strong><span>Open your configurations <ArrowRight size={14} /></span>
         </button>
         <button type="button" className="account-stat" onClick={() => onNavigate('orders')}>
-          <span className="account-stat__label"><Package size={15} /> Orders</span><strong>{orders.length}</strong><span>Review order history <ArrowRight size={14} /></span>
+          <span className="account-stat__label"><Package size={15} /> Orders</span><strong>{ordersLoading ? '—' : orders.length}</strong><span>Review order history <ArrowRight size={14} /></span>
         </button>
       </div>
       <div className="account-overview-grid">
         <section className="account-panel-card account-overview-card">
           <div className="account-panel-card__heading">
-            <div><p className="account-card-kicker">LATEST ORDER · DEMO</p><h2>{recentOrder?.id ?? 'No recent orders'}</h2></div>
+            <div><p className="account-card-kicker">LATEST ORDER</p><h2>{recentOrder?.ref || recentOrder?.id || (ordersLoading ? 'Loading orders…' : 'No recent orders')}</h2></div>
             {recentOrder && <OrderStatus status={recentOrder.status} />}
           </div>
           {recentOrder ? (
             <>
-              <p className="account-overview-meta">{dateLabel(recentOrder.date)} <span>·</span> {price(orderTotal(recentOrder, partsById))}</p>
+              <p className="account-overview-meta">{dateLabel(recentOrder.createdAt)} <span>·</span> {price(orderTotal(recentOrder))}</p>
               <button type="button" className="account-text-action" onClick={() => onViewOrder(recentOrder)}>View order details <ChevronRight size={15} /></button>
             </>
-          ) : <p className="account-muted">Your recent orders will appear here.</p>}
+          ) : (
+            <p className="account-muted">
+              {ordersLoading ? 'Your account orders are being loaded.' : ordersError || 'Your recent orders will appear here.'}
+              {ordersError && <> <button type="button" className="account-text-action" onClick={onRetryOrders}>Try again</button></>}
+            </p>
+          )}
         </section>
         <section className="account-panel-card account-overview-card">
           <div className="account-panel-card__heading">
-            <div><p className="account-card-kicker">RECENT BUILD · DEMO</p><h2>{recentBuild?.name ?? 'No saved builds'}</h2></div>
-            {recentBuild && <span className="account-build-icon"><Monitor size={17} /></span>}
+            <div><p className="account-card-kicker">SAVED BUILDS</p><h2>No saved builds</h2></div>
           </div>
-          {recentBuild ? (
-            <>
-              <p className="account-overview-meta">{buildParts(recentBuild.configuration, partsById).length} components <span>·</span> {price(buildTotal(recentBuild.configuration, partsById))}</p>
-              <button type="button" className="account-text-action" onClick={() => onViewBuild(recentBuild)}>View build <ChevronRight size={15} /></button>
-            </>
-          ) : <Link className="account-text-action" to="/builder">Start a build <ChevronRight size={15} /></Link>}
+          <p className="account-muted">Account-backed build saving is not available yet.</p>
+          <Link className="account-text-action" to="/builder">Open PC Builder <ChevronRight size={15} /></Link>
         </section>
       </div>
       <section className="account-panel-card account-profile-summary">
@@ -656,42 +463,43 @@ function OverviewSection({ user, builds, orders, partsById, onNavigate, onViewOr
   )
 }
 
-function DetailDialog({ type, item, partsById, addresses, onClose }) {
+function DetailDialog({ item, onClose }) {
   if (!item) return null
-  const isOrder = type === 'order'
-  const itemParts = isOrder
-    ? item.items.map((entry) => ({ part: partsById.get(entry.partId), quantity: entry.quantity })).filter((entry) => entry.part)
-    : BUILD_SLOTS.map((slot) => ({ part: partsById.get(item.configuration?.[slot.key]), quantity: 1 })).filter((entry) => entry.part)
-  const address = isOrder ? addresses.find((entry) => entry.id === item.addressId) ?? addresses[0] : null
-  const total = isOrder ? orderTotal(item, partsById) : buildTotal(item.configuration, partsById)
+  const delivery = item.delivery ?? {}
 
   return (
     <div className="account-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section className="account-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="account-detail-title">
         <header className="account-detail-dialog__head">
-          <div><p className="account-card-kicker">{isOrder ? 'ORDER DETAILS · DEMO' : 'BUILD DETAILS · DEMO'}</p><h2 id="account-detail-title">{isOrder ? item.id : item.name}</h2></div>
+          <div><p className="account-card-kicker">ORDER DETAILS</p><h2 id="account-detail-title">{item.ref || item.id}</h2></div>
           <button className="icon-btn" type="button" aria-label="Close details" onClick={onClose}><X size={18} /></button>
         </header>
-        {isOrder && <div className="account-detail-order-meta"><span>Placed {dateLabel(item.date)}</span><OrderStatus status={item.status} /></div>}
+        <div className="account-detail-order-meta"><span>Placed {dateLabel(item.createdAt)}</span><OrderStatus status={item.status} /></div>
         <div className="account-detail-lines">
-          {itemParts.map(({ part, quantity }) => (
-            <div className="account-detail-line" key={part.id}>
-              <span><strong>{part.name}</strong><small>{part.category} {quantity > 1 ? `· Qty ${quantity}` : ''}</small></span>
-              <strong>{price(Number(part.price || 0) * quantity)}</strong>
+          {(item.items ?? []).map((line, index) => (
+            <div className="account-detail-line" key={`${line.partId || line.name || 'item'}-${index}`}>
+              <span>
+                <strong>{line.name || 'FORGE order item'}</strong>
+                <small>{line.kind === 'build' ? 'Complete PC build' : line.category || 'Component'} · Qty {line.qty ?? 1}</small>
+                {line.kind === 'build' && line.parts?.length > 0 && (
+                  <small>{line.parts.map((part) => part.name).join(', ')}</small>
+                )}
+              </span>
+              <strong>{price(line.total)}</strong>
             </div>
           ))}
         </div>
-        {isOrder && address && (
+        {delivery.recipientName && (
           <div className="account-detail-address">
-            <p className="account-card-kicker">DELIVERY ADDRESS · DEMO</p>
-            <strong>{address.fullName}</strong>
-            <span>{address.street}</span>
-            <span>{address.city}, {address.postalCode}, {address.country}</span>
-            {item.tracking && <span className="account-detail-tracking">Tracking preview: {item.tracking}</span>}
+            <p className="account-card-kicker">DELIVERY ADDRESS</p>
+            <strong>{delivery.recipientName}</strong>
+            <span>{delivery.address}</span>
+            <span>{[delivery.city, delivery.areaCode, delivery.country].filter(Boolean).join(', ')}</span>
+            {delivery.phone && <span>{delivery.phone}</span>}
           </div>
         )}
-        <div className="account-detail-total"><span>{isOrder ? 'Order total' : 'Estimated build total'}</span><strong>{price(total)}</strong></div>
-        <p className="account-detail-note">Demonstration content only. No transaction or compatibility verification is represented here.</p>
+        <div className="account-detail-total"><span>Order total</span><strong>{price(orderTotal(item))}</strong></div>
+        <p className="account-detail-note">Order details are returned by the FORGE account order service.</p>
       </section>
     </div>
   )
@@ -701,35 +509,20 @@ export default function AccountPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { user, logout, applyUser } = useAuth()
-  const { products } = useCatalog()
-  const { selected, selectedParts, loadBuild, clearBuild } = useBuild()
-  const [profile, setProfile] = useState(() => ({
-    fullName: user?.fullName || 'Alex Morgan',
-    email: user?.email || 'demo@forge.local',
-    phone: user?.phone || '+1 415 555 0136',
-    country: user?.country || 'United States',
+  const { user, logout, updateProfile } = useAuth()
+  const [orders, setOrders] = useState([])
+  const [ordersLoading, setOrdersLoading] = useState(true)
+  const [ordersError, setOrdersError] = useState('')
+  const [orderRequestKey, setOrderRequestKey] = useState(0)
+  const [preferences, setPreferences] = useState(() => ({
+    ...INITIAL_PREFERENCES,
+    country: user?.country || INITIAL_PREFERENCES.country,
   }))
-  const [addresses, setAddresses] = useState(DEMO_ADDRESSES)
-  const [demoBuilds, setDemoBuilds] = useState(DEMO_BUILDS)
-  const [orders] = useState(DEMO_ORDERS)
-  const [preferences, setPreferences] = useState(INITIAL_PREFERENCES)
   const [selectedDetail, setSelectedDetail] = useState(null)
-  const [deleteBuild, setDeleteBuild] = useState(null)
   const [message, setMessage] = useState(location.state?.logoutError || '')
-  const partsById = useMemo(() => new Map(products.map((part) => [part.id, part])), [products])
+  const [signingOut, setSigningOut] = useState(false)
   const sectionParam = searchParams.get('section')
   const activeSection = SECTIONS.some((section) => section.id === sectionParam) ? sectionParam : 'overview'
-  const currentBuild = selectedParts.length
-    ? [{
-      id: 'current-browser-build',
-      name: 'Current browser build',
-      configuration: Object.fromEntries(BUILD_SLOTS.map((slot) => [slot.key, selected[slot.key]?.id]).filter(([, id]) => id)),
-      updatedAt: null,
-      isCurrent: true,
-    }]
-    : []
-  const builds = [...currentBuild, ...demoBuilds]
 
   useEffect(() => {
     if (!sectionParam || activeSection !== sectionParam) {
@@ -737,55 +530,60 @@ export default function AccountPage() {
     }
   }, [sectionParam, activeSection, setSearchParams])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    authApi.listOrders(controller.signal)
+      .then((data) => {
+        if (!Array.isArray(data?.orders)) throw new Error('The account service returned an invalid order list.')
+        if (active) setOrders(data.orders)
+      })
+      .catch((error) => {
+        if (!active || error?.name === 'AbortError') return
+        setOrdersError(error?.message || 'We could not load your orders.')
+      })
+      .finally(() => {
+        if (active) setOrdersLoading(false)
+      })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [user.id, orderRequestKey])
+
+  function retryOrders() {
+    setOrdersError('')
+    setOrdersLoading(true)
+    setOrderRequestKey((value) => value + 1)
+  }
+
   function goToSection(section) {
     setMessage('')
     setSearchParams(section === 'overview' ? {} : { section })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  function viewBuild(build) {
-    setSelectedDetail({ type: 'build', item: build })
-  }
-
-  function editBuild(build) {
-    loadBuild(build.configuration)
-    navigate('/builder')
-  }
-
-  function removeBuild() {
-    if (deleteBuild?.isCurrent) clearBuild()
-    else setDemoBuilds((current) => current.filter((build) => build.id !== deleteBuild?.id))
-    setMessage('Build removed from this preview.')
-    setDeleteBuild(null)
-  }
-
   async function signOut() {
-    if (import.meta.env.DEV) {
-      navigate('/logout', { replace: true })
-      return
-    }
+    if (signingOut) return
+    setSigningOut(true)
+    setMessage('')
     try {
       await logout()
       navigate('/', { replace: true })
     } catch (error) {
-      navigate('/account', {
-        replace: true,
-        state: { logoutError: error?.message || 'Sign out could not be completed. Please try again.' },
-      })
+      setMessage(error?.message || 'Sign out could not be completed. Please try again.')
+    } finally {
+      setSigningOut(false)
     }
   }
 
-  function saveProfile(nextProfile) {
-    applyUser?.({ ...user, fullName: nextProfile.fullName, email: nextProfile.email, phone: nextProfile.phone, country: nextProfile.country })
-  }
-
   const sectionContent = {
-    overview: <OverviewSection user={profile} builds={builds} orders={orders} partsById={partsById} onNavigate={goToSection} onViewOrder={(item) => setSelectedDetail({ type: 'order', item })} onViewBuild={viewBuild} />,
-    personal: <ProfileSection profile={profile} setProfile={setProfile} onSaved={saveProfile} />,
-    addresses: <AddressSection addresses={addresses} setAddresses={setAddresses} />,
-    builds: <BuildSection builds={builds} partsById={partsById} onView={viewBuild} onEdit={editBuild} onDelete={setDeleteBuild} />,
-    orders: <OrderSection orders={orders} partsById={partsById} onView={(item) => setSelectedDetail({ type: 'order', item })} />,
-    security: <SecuritySection userEmail={profile.email} />,
+    overview: <OverviewSection user={user} orders={orders} ordersLoading={ordersLoading} ordersError={ordersError} onNavigate={goToSection} onRetryOrders={retryOrders} onViewOrder={(item) => setSelectedDetail(item)} />,
+    personal: <ProfileSection user={user} updateProfile={updateProfile} />,
+    addresses: <AddressSection user={user} onEditProfile={() => goToSection('personal')} />,
+    builds: <BuildSection />,
+    orders: <OrderSection orders={orders} loading={ordersLoading} error={ordersError} onRetry={retryOrders} onView={(item) => setSelectedDetail(item)} />,
+    security: <SecuritySection userEmail={user.email} />,
     preferences: <PreferencesSection preferences={preferences} setPreferences={setPreferences} />,
   }
 
@@ -806,11 +604,11 @@ export default function AccountPage() {
         </nav>
         <div className="account-sidebar__bottom">
           <div className="account-sidebar__user">
-            <span className="account-sidebar__avatar">{firstName(profile.fullName).slice(0, 1).toUpperCase()}</span>
-            <span><strong>{profile.fullName}</strong><small>{profile.email}</small></span>
+            <span className="account-sidebar__avatar">{firstName(user.fullName).slice(0, 1).toUpperCase()}</span>
+            <span><strong>{user.fullName}</strong><small>{user.email}</small></span>
           </div>
-          <button type="button" className="account-signout" onClick={signOut}><LogOut size={16} /> Sign out</button>
-          <span className="account-sidebar__version">FORGE ACCOUNT PREVIEW</span>
+          <button type="button" className="account-signout" onClick={signOut} disabled={signingOut}><LogOut size={16} /> {signingOut ? 'Signing out…' : 'Sign out'}</button>
+          <span className="account-sidebar__version">FORGE ACCOUNT</span>
         </div>
       </aside>
 
@@ -824,7 +622,7 @@ export default function AccountPage() {
             {SECTIONS.map(({ id, label }) => (
               <button key={id} type="button" className={activeSection === id ? 'is-active' : ''} onClick={() => goToSection(id)} aria-current={activeSection === id ? 'page' : undefined}>{label}</button>
             ))}
-            <button type="button" className="account-mobile-signout" onClick={signOut}><LogOut size={14} /> Sign out</button>
+            <button type="button" className="account-mobile-signout" onClick={signOut} disabled={signingOut}><LogOut size={14} /> {signingOut ? 'Signing out…' : 'Sign out'}</button>
           </nav>
         </div>
         <div className="account-content">
@@ -835,25 +633,9 @@ export default function AccountPage() {
 
       {selectedDetail && (
         <DetailDialog
-          type={selectedDetail.type}
-          item={selectedDetail.item}
-          partsById={partsById}
-          addresses={addresses}
+          item={selectedDetail}
           onClose={() => setSelectedDetail(null)}
         />
-      )}
-      {deleteBuild && (
-        <div className="account-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteBuild(null) }}>
-          <section className="account-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-build-title">
-            <span className="account-large-icon"><FileText size={20} /></span>
-            <h2 id="delete-build-title">{deleteBuild.isCurrent ? 'Clear current build?' : 'Delete this example build?'}</h2>
-            <p>{deleteBuild.isCurrent ? 'This removes the parts from your local builder configuration.' : 'This only removes the example from this page preview.'}</p>
-            <div className="account-form-actions">
-              <button type="button" className="btn btn--danger btn--sm" onClick={removeBuild}><Trash2 size={14} /> {deleteBuild.isCurrent ? 'Clear build' : 'Delete build'}</button>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setDeleteBuild(null)}>Cancel</button>
-            </div>
-          </section>
-        </div>
       )}
     </div>
   )

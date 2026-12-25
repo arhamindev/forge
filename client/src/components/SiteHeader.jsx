@@ -18,7 +18,7 @@ export default function SiteHeader() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const { itemCount, isDrawerOpen, openDrawer } = useCart()
-  const { user, accountOpen, openAccount, openAuth } = useAuth()
+  const { user } = useAuth()
   const closeMenu = () => {
     const menuEl = document.getElementById('site-menu')
     if (menuEl?.contains(document.activeElement)) orbRef.current?.focus()
@@ -49,20 +49,10 @@ export default function SiteHeader() {
 
   function handleAccountOpen() {
     closeMenu()
-    if (import.meta.env.DEV) {
-      if (user) {
-        navigate('/account')
-        return
-      }
-      navigate('/login', { state: { from: '/account' } })
-      return
-    }
-    if (user) {
-      openAccount()
-      return
-    }
-    openAuth('login')
+    navigate('/account')
   }
+
+  const accountActive = pathname === '/account' || pathname === '/login'
 
   return (
     <>
@@ -73,13 +63,11 @@ export default function SiteHeader() {
         </Link>
 
         <button
-          className={`site-account-trigger${accountOpen ? ' is-active' : ''}${user ? ' is-signed-in' : ''}`}
+          className={`site-account-trigger${accountActive ? ' is-active' : ''}${user ? ' is-signed-in' : ''}`}
           type="button"
           onClick={handleAccountOpen}
           aria-label={user ? `Account: signed in as ${user.fullName}. Manage account` : 'Account: log in or sign up'}
-          aria-haspopup={import.meta.env.DEV ? undefined : 'dialog'}
-          aria-expanded={import.meta.env.DEV ? Boolean(user) && pathname === '/account' : accountOpen}
-          aria-controls={import.meta.env.DEV ? undefined : 'account-dialog'}
+          aria-expanded={accountActive}
           title={user ? `Account: ${user.fullName}` : 'Account: log in or sign up'}
         >
           <UserRound size={17} aria-hidden="true" />
