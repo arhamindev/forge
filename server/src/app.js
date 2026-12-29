@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createForgeServer } from './server.js'
 import { getAgentStatus } from './services/agentService.js'
+import { createAuthRepository } from './services/authRepository.js'
 import { createDbPool } from './db/pool.js'
 import { runMigrations } from './db/migrate.js'
+import { SESSION_CLEANUP_INTERVAL_MS, startSessionCleanup } from './services/sessionCleanup.js'
 
 export { createForgeServer }
 
@@ -72,6 +74,8 @@ export async function startServer({
   migrationRunner = runMigrations,
   signal,
   onPoolCreated,
+  sessionCleanupEnabled = false,
+  sessionCleanupIntervalMs = SESSION_CLEANUP_INTERVAL_MS,
 } = {}) {
   const port = env.PORT === undefined || String(env.PORT).trim() === '' ? 3001 : Number(env.PORT)
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -105,14 +109,24 @@ export async function startServer({
     throw await closePoolAfterStartupError(dbPool, new Error('Startup interrupted by shutdown signal'), 'FORGE startup cancelled')
   }
 
-  const server = createForgeServer({ env, dbPool, ...(distDir ? { distDir } : {}) })
+  const authRepository = createAuthRepository(dbPool)
+  const server = createForgeServer({ env, dbPool, authRepository, ...(distDir ? { distDir } : {}) })
   server.dbPool = dbPool
   server.on('close', () => {
-    void endPool(dbPool).catch((error) => {
-      console.error(`FORGE PostgreSQL pool shutdown error: ${error?.message || 'Unknown pool error'}`)
-    })
+    void Promise.resolve(stopSessionCleanup())
+      .then(() => endPool(dbPool))
+      .catch((error) => {
+        console.error(`FORGE PostgreSQL shutdown error: ${error?.message || 'Unknown shutdown error'}`)
+      })
   })
-  server.shutdown = () => shutdownServer(server, dbPool)
+  let stopSessionCleanup = async () => {}
+  let serverShutdownPromise = null
+  server.shutdown = () => {
+    if (!serverShutdownPromise) {
+      serverShutdownPromise = Promise.resolve(stopSessionCleanup()).then(() => shutdownServer(server, dbPool))
+    }
+    return serverShutdownPromise
+  }
 
   try {
     await new Promise((resolve, reject) => {
@@ -132,6 +146,9 @@ export async function startServer({
   console.log(`FORGE server listening on http://${host}:${typeof address === 'object' && address ? address.port : port}`)
   console.log(`Agent mode: ${status.mode}${status.model ? ` (${status.model})` : ''}`)
   console.log('PostgreSQL connection verified.')
+  if (sessionCleanupEnabled && typeof authRepository.deleteExpiredSessions === 'function') {
+    stopSessionCleanup = startSessionCleanup(authRepository, { intervalMs: sessionCleanupIntervalMs })
+  }
   return server
 }
 
@@ -146,6 +163,7 @@ if (isMain) {
   const startupPromise = startServer({
     signal: startupAbort.signal,
     onPoolCreated: (createdPool) => { pool = createdPool },
+    sessionCleanupEnabled: true,
   }).then((startedServer) => {
     server = startedServer
     return startedServer

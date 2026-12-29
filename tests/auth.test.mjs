@@ -21,6 +21,7 @@ async function startServer(authRepository = createMemoryAuthRepository(), orderR
     dbPool: createCatalogPool(CATALOG),
     authRepository,
     orderRepository,
+    authRateLimits: { login: 100, register: 100, windowMs: 15 * 60 * 1000 },
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -76,6 +77,13 @@ test('registration validates fields, stores hashed credentials, and never expose
     assert.ok(invalidBody.error.fields.email)
     assert.ok(invalidBody.error.fields.password)
     assert.ok(invalidBody.error.fields.phone)
+    const missingEmail = { ...VALID_USER }
+    delete missingEmail.email
+    for (const body of [missingEmail, { ...VALID_USER, email: '' }, { ...VALID_USER, email: '   ' }]) {
+      const missingEmailResponse = await postJson(`${base}/api/auth/register`, body)
+      assert.equal(missingEmailResponse.status, 400)
+      assert.ok((await missingEmailResponse.json()).error.fields.email)
+    }
     const missing = await postJson(`${base}/api/auth/register`, {})
     assert.equal(missing.status, 400)
     assert.equal((await missing.json()).error.code, 'validation_error')

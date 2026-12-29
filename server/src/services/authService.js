@@ -48,7 +48,7 @@ function asString(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-function collectFieldErrors(raw) {
+function collectFieldErrors(raw, { requireEmail = false } = {}) {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const values = {
     fullName: asString(source.fullName ?? source.recipientName),
@@ -66,7 +66,7 @@ function collectFieldErrors(raw) {
   if (values.fullName.length < 2 || values.fullName.length > 120) {
     errors.fullName = 'Enter your full name (2–120 characters).'
   }
-  if (source.email !== undefined) {
+  if (requireEmail || source.email !== undefined) {
     if (!EMAIL_PATTERN.test(values.email) || values.email.length > 254) {
       errors.email = 'Enter a valid email address.'
     }
@@ -109,7 +109,7 @@ function throwIfInvalid(errors) {
 }
 
 export function validateRegistration(body) {
-  const { values, errors } = collectFieldErrors(body)
+  const { values, errors } = collectFieldErrors(body, { requireEmail: true })
   throwIfInvalid(errors)
   return {
     fullName: values.fullName,

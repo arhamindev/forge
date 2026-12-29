@@ -6,6 +6,7 @@ import { resolveApiRoute } from './routes/apiRoutes.js'
 import { applyCors, HttpError, isTrustedRequestOrigin, sendJson } from './middleware/http.js'
 import { createAuthRepository } from './services/authRepository.js'
 import { createOrderRepository } from './services/orderRepository.js'
+import { createRateLimiter } from './services/authRateLimit.js'
 
 const DEFAULT_DIST_DIR = fileURLToPath(new URL('../../client/dist', import.meta.url))
 
@@ -126,9 +127,14 @@ export function createForgeServer({
   dbPool = null,
   authRepository: providedAuthRepository = null,
   orderRepository: providedOrderRepository = null,
+  authRateLimits = { login: 10, register: 5, windowMs: 15 * 60 * 1000 },
 } = {}) {
   const authRepository = providedAuthRepository ?? (dbPool ? createAuthRepository(dbPool) : null)
   const orderRepository = providedOrderRepository ?? (dbPool ? createOrderRepository(dbPool) : null)
+  const authRateLimiters = new Map([
+    ['POST /api/auth/login', createRateLimiter({ limit: authRateLimits.login, windowMs: authRateLimits.windowMs })],
+    ['POST /api/auth/register', createRateLimiter({ limit: authRateLimits.register, windowMs: authRateLimits.windowMs })],
+  ])
   const context = { env, dbPool, authRepository, orderRepository }
   return http.createServer(async (req, res) => {
     try {
@@ -159,6 +165,19 @@ export function createForgeServer({
         }
         if (csrfProtectedPaths.has(pathname) && !isTrustedRequestOrigin(req, env)) {
           throw new HttpError(403, 'untrusted_origin', 'This request origin is not allowed.')
+        }
+        const limiter = authRateLimiters.get(`${req.method} ${pathname}`)
+        if (limiter) {
+          const retryAfterSeconds = limiter.consume(req.socket?.remoteAddress || 'unknown')
+          if (retryAfterSeconds !== null) {
+            sendJson(res, 429, {
+              error: {
+                code: 'rate_limited',
+                message: 'Too many authentication attempts. Try again later.',
+              },
+            }, { 'Retry-After': String(retryAfterSeconds) })
+            return
+          }
         }
         await match.handler(req, res, { ...context, params: match.params })
         return

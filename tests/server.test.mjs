@@ -182,6 +182,67 @@ test('CORS_ORIGIN can replace the default dev allowlist', async () => {
   }
 })
 
+test('login and registration rate limits use the socket IP, return Retry-After, and stay route-specific', async () => {
+  const { base, close } = await startServer({ env: {} })
+  try {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const response = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `198.51.100.${attempt + 1}`,
+        },
+        body: '{}',
+      })
+      assert.equal(response.status, 400)
+    }
+
+    const limitedLogin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.200' },
+      body: '{}',
+    })
+    assert.equal(limitedLogin.status, 429)
+    assert.deepEqual(await limitedLogin.json(), {
+      error: {
+        code: 'rate_limited',
+        message: 'Too many authentication attempts. Try again later.',
+      },
+    })
+    const loginRetryAfter = Number(limitedLogin.headers.get('retry-after'))
+    assert.ok(Number.isInteger(loginRetryAfter) && loginRetryAfter >= 1 && loginRetryAfter <= 900)
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `192.0.2.${attempt + 1}`,
+        },
+        body: '{}',
+      })
+      assert.equal(response.status, 400)
+    }
+
+    const limitedRegistration = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.201' },
+      body: '{}',
+    })
+    assert.equal(limitedRegistration.status, 429)
+    const registrationRetryAfter = Number(limitedRegistration.headers.get('retry-after'))
+    assert.ok(Number.isInteger(registrationRetryAfter) && registrationRetryAfter >= 1 && registrationRetryAfter <= 900)
+    assert.equal((await limitedRegistration.json()).error.code, 'rate_limited')
+
+    for (let attempt = 0; attempt < 11; attempt += 1) {
+      const logout = await fetch(`${base}/api/auth/logout`, { method: 'POST' })
+      assert.equal(logout.status, 200)
+    }
+  } finally {
+    await close()
+  }
+})
+
 test('wildcard CORS does not grant credentialed access to arbitrary origins', async () => {
   const { base, close } = await startServer({
     env: { CORS_ORIGIN: '*' },
@@ -330,6 +391,49 @@ test('startup verifies PostgreSQL before listening', async () => {
     assert.equal(endCount, 1)
   } finally {
     if (server.listening) await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('production lifecycle can start immediate session cleanup and stops it before pool shutdown', async () => {
+  let cleanupCalls = 0
+  let endCount = 0
+  const dbPool = {
+    on() {},
+    async query(sql) {
+      if (sql === 'SELECT 1') return { rows: [{ '?column?': 1 }] }
+      if (sql === 'DELETE FROM sessions WHERE expires_at <= now()') {
+        cleanupCalls += 1
+        return { rowCount: 0 }
+      }
+      throw new Error(`Unexpected lifecycle query: ${sql}`)
+    },
+    async end() {
+      endCount += 1
+    },
+  }
+
+  const server = await startAppServer({
+    env: { PORT: 0, HOST: '127.0.0.1' },
+    dbPoolFactory: () => dbPool,
+    migrationRunner: async () => {},
+    sessionCleanupEnabled: true,
+    sessionCleanupIntervalMs: 15,
+  })
+  try {
+    const deadline = Date.now() + 500
+    while (cleanupCalls === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.ok(cleanupCalls >= 1, 'cleanup should run immediately after startup')
+    assert.equal(server.listening, true)
+
+    await server.shutdown()
+    const callsAtShutdown = cleanupCalls
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(cleanupCalls, callsAtShutdown)
+    assert.equal(endCount, 1)
+  } finally {
+    if (server.listening) await server.shutdown()
   }
 })
 
