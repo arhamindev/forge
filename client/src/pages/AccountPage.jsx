@@ -607,7 +607,10 @@ export default function AccountPage() {
             <span className="account-sidebar__avatar">{firstName(user.fullName).slice(0, 1).toUpperCase()}</span>
             <span><strong>{user.fullName}</strong><small>{user.email}</small></span>
           </div>
-          <button type="button" className="account-signout" onClick={signOut} disabled={signingOut}><LogOut size={16} /> {signingOut ? 'Signing out…' : 'Sign out'}</button>
+          <button type="button" className="account-signout" onClick={signOut} disabled={signingOut} aria-busy={signingOut}>
+            {signingOut ? <span className="account-signout__spinner" aria-hidden="true" /> : <LogOut size={16} aria-hidden="true" />}
+            {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
           <span className="account-sidebar__version">FORGE ACCOUNT</span>
         </div>
       </aside>
@@ -622,7 +625,10 @@ export default function AccountPage() {
             {SECTIONS.map(({ id, label }) => (
               <button key={id} type="button" className={activeSection === id ? 'is-active' : ''} onClick={() => goToSection(id)} aria-current={activeSection === id ? 'page' : undefined}>{label}</button>
             ))}
-            <button type="button" className="account-mobile-signout" onClick={signOut} disabled={signingOut}><LogOut size={14} /> {signingOut ? 'Signing out…' : 'Sign out'}</button>
+            <button type="button" className="account-mobile-signout" onClick={signOut} disabled={signingOut} aria-busy={signingOut}>
+              {signingOut ? <span className="account-signout__spinner" aria-hidden="true" /> : <LogOut size={14} aria-hidden="true" />}
+              {signingOut ? 'Signing out…' : 'Sign out'}
+            </button>
           </nav>
         </div>
         <div className="account-content">

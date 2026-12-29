@@ -17,6 +17,7 @@ import { useCatalog } from './context/CatalogContext.jsx'
 import { useBuild } from './context/BuildContext.jsx'
 import { useCart } from './context/CartContext.jsx'
 import { useAuth } from './context/AuthContext.jsx'
+import AccountLoading from './components/AccountLoading.jsx'
 import './App.css'
 
 const AccountPage = lazy(() => import('./pages/AccountPage.jsx'))
@@ -26,17 +27,17 @@ function AccountRoute() {
   const { user, status } = useAuth()
 
   if (status === 'loading') {
-    return <main className="catalog-state" role="status">Checking your FORGE session…</main>
+    return <AccountLoading message="Checking your FORGE session" />
   }
   if (!user) {
     return (
-      <Suspense fallback={<main className="catalog-state" role="status">Loading sign-in...</main>}>
+      <Suspense fallback={<AccountLoading message="Loading sign-in" />}>
         <AccountAccessPage />
       </Suspense>
     )
   }
   return (
-    <Suspense fallback={<main className="catalog-state" role="status">Loading account...</main>}>
+    <Suspense fallback={<AccountLoading message="Loading account" />}>
       <AccountPage />
     </Suspense>
   )
@@ -67,7 +68,7 @@ export default function App() {
         <Route
           path="/login"
           element={(
-            <Suspense fallback={<main className="catalog-state" role="status">Loading sign-in...</main>}>
+            <Suspense fallback={<AccountLoading message="Loading sign-in" />}>
               <AccountAccessPage />
             </Suspense>
           )}

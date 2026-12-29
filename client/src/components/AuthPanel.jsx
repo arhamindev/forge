@@ -311,66 +311,74 @@ export default function AuthPanel({ initialView = 'login', titleId, notice = nul
       )}
 
       {view === 'signup' && (
-        <form className="form-stack auth-form" onSubmit={handleSignup} noValidate>
-          <p className="form-hint auth-form__section-note">Account details</p>
-          <FormField
-            id={`${uid}-signup-fullName`}
-            label="Full name"
-            value={signupValues.fullName}
-            onChange={(value) => updateSignup('fullName', value)}
-            error={errors.fullName}
-            autoComplete="name"
-            maxLength={120}
-            wide
-            disabled={disabled}
-          />
-          <FormField
-            id={`${uid}-signup-email`}
-            label="Email address"
-            type="email"
-            inputMode="email"
-            value={signupValues.email}
-            onChange={(value) => updateSignup('email', value)}
-            error={errors.email}
-            autoComplete="email"
-            placeholder="you@example.com"
-            maxLength={254}
-            wide
-            disabled={disabled}
-          />
-          <p className="form-hint auth-form__section-note">Delivery details</p>
-          <AddressFields
-            idPrefix={`${uid}-signup`}
-            values={signupValues}
-            errors={errors}
-            onChange={updateSignup}
-            showName={false}
-            disabled={disabled}
-          />
-          <p className="form-hint auth-form__section-note">Password</p>
-          <PasswordField
-            id={`${uid}-signup-password`}
-            label="Password"
-            toggleLabel="password"
-            value={signupValues.password}
-            onChange={(value) => updateSignup('password', value)}
-            error={errors.password}
-            hint="8–128 characters, including at least one letter and one number."
-            autoComplete="new-password"
-            placeholder="Create a password"
-            disabled={disabled}
-          />
-          <PasswordField
-            id={`${uid}-signup-confirmPassword`}
-            label="Confirm password"
-            toggleLabel="password confirmation"
-            value={signupValues.confirmPassword}
-            onChange={(value) => updateSignup('confirmPassword', value)}
-            error={errors.confirmPassword}
-            autoComplete="new-password"
-            placeholder="Re-enter your password"
-            disabled={disabled}
-          />
+        <form className="form-stack auth-form auth-form--signup" onSubmit={handleSignup} noValidate>
+          <div className="auth-form__group">
+            <p className="form-hint auth-form__section-note">Account details</p>
+            <div className="auth-form__fields">
+              <FormField
+                id={`${uid}-signup-fullName`}
+                label="Full name"
+                value={signupValues.fullName}
+                onChange={(value) => updateSignup('fullName', value)}
+                error={errors.fullName}
+                autoComplete="name"
+                maxLength={120}
+                disabled={disabled}
+              />
+              <FormField
+                id={`${uid}-signup-email`}
+                label="Email address"
+                type="email"
+                inputMode="email"
+                value={signupValues.email}
+                onChange={(value) => updateSignup('email', value)}
+                error={errors.email}
+                autoComplete="email"
+                placeholder="you@example.com"
+                maxLength={254}
+                disabled={disabled}
+              />
+            </div>
+          </div>
+          <div className="auth-form__group">
+            <p className="form-hint auth-form__section-note">Delivery details</p>
+            <AddressFields
+              idPrefix={`${uid}-signup`}
+              values={signupValues}
+              errors={errors}
+              onChange={updateSignup}
+              showName={false}
+              disabled={disabled}
+            />
+          </div>
+          <div className="auth-form__group">
+            <p className="form-hint auth-form__section-note">Password</p>
+            <div className="auth-form__fields">
+              <PasswordField
+                id={`${uid}-signup-password`}
+                label="Password"
+                toggleLabel="password"
+                value={signupValues.password}
+                onChange={(value) => updateSignup('password', value)}
+                error={errors.password}
+                hint="8–128 characters, including at least one letter and one number."
+                autoComplete="new-password"
+                placeholder="Create a password"
+                disabled={disabled}
+              />
+              <PasswordField
+                id={`${uid}-signup-confirmPassword`}
+                label="Confirm password"
+                toggleLabel="password confirmation"
+                value={signupValues.confirmPassword}
+                onChange={(value) => updateSignup('confirmPassword', value)}
+                error={errors.confirmPassword}
+                autoComplete="new-password"
+                placeholder="Re-enter your password"
+                disabled={disabled}
+              />
+            </div>
+          </div>
           <button type="submit" className="btn btn--primary auth-submit" disabled={disabled}>
             {submitting ? 'Creating account…' : 'Create account'}
           </button>

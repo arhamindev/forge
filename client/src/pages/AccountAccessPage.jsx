@@ -2,6 +2,7 @@ import { Navigate, Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 import AuthPanel from '../components/AuthPanel.jsx'
+import AccountLoading from '../components/AccountLoading.jsx'
 import './DevLoginPage.css'
 
 function loginReturnPath(location) {
@@ -23,7 +24,7 @@ export default function AccountAccessPage() {
   const { user, status, bootError, refreshUser } = useAuth()
 
   if (status === 'loading') {
-    return <main className="catalog-state" role="status">Checking your FORGE session…</main>
+    return <AccountLoading message="Checking your FORGE session" />
   }
 
   if (user) {

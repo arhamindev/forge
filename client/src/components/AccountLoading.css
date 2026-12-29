@@ -1,0 +1,35 @@
+.account-loading {
+  display: flex;
+  min-height: 100dvh;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(var(--color-accent-rgb), 0.07), transparent 42%),
+    var(--color-background);
+  color: var(--color-muted);
+  font: 500 13px/1.5 var(--font-body);
+}
+
+.account-loading__spinner {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border: 2px solid rgba(var(--color-accent-rgb), 0.22);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: account-loading-spin 750ms linear infinite;
+}
+
+@keyframes account-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-loading__spinner {
+    animation: none;
+  }
+}
