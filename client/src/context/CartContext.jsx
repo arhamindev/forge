@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { BUILD_SLOTS, checkBuild, parsePrice } from '@shared/buildEngine.js'
 import { useCatalog } from './CatalogContext.jsx'
 
@@ -67,6 +67,22 @@ function normalizeEntries(input, partsById) {
   return result
 }
 
+function entriesEquivalent(first, second) {
+  if (first.length !== second.length) return false
+  return first.every((entry, index) => {
+    const other = second[index]
+    if (entry.id !== other.id || entry.kind !== other.kind) return false
+    if (entry.kind === 'part') return entry.partId === other.partId && entry.qty === other.qty
+    return entry.name === other.name
+      && entry.useCaseLabel === other.useCaseLabel
+      && entry.strategyName === other.strategyName
+      && entry.budget === other.budget
+      && entry.compatibilityStatus === other.compatibilityStatus
+      && entry.partIds.length === other.partIds.length
+      && entry.partIds.every((partId, partIndex) => partId === other.partIds[partIndex])
+  })
+}
+
 function readStoredCart() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
@@ -84,12 +100,22 @@ export function CartProvider({ children }) {
   const [entries, setEntries] = useState([])
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [hydrated, setHydrated] = useState(false)
+  const hydrationStarted = useRef(false)
 
   useEffect(() => {
-    if (status !== 'ready') return
+    if (status !== 'ready' || hydrationStarted.current) return
+    hydrationStarted.current = true
     setEntries(normalizeEntries(readStoredCart(), partsById))
     setHydrated(true)
   }, [status, partsById])
+
+  useEffect(() => {
+    if (status !== 'ready' || !hydrated) return
+    setEntries((current) => {
+      const reconciled = normalizeEntries(current, partsById)
+      return entriesEquivalent(current, reconciled) ? current : reconciled
+    })
+  }, [status, partsById, hydrated])
 
   useEffect(() => {
     if (!hydrated) return

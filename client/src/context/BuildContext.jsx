@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { BUILD_SLOTS, categoryToSlot, checkBuild, getSlotForPart } from '@shared/buildEngine.js'
 import { useCatalog } from './CatalogContext.jsx'
 
@@ -18,6 +18,16 @@ function normalizeSelected(input, partsById) {
   return result
 }
 
+function reconcileSelected(current, partsById) {
+  const next = normalizeSelected(current, partsById)
+  const currentKeys = Object.keys(current)
+  const nextKeys = Object.keys(next)
+  if (currentKeys.length === nextKeys.length && currentKeys.every((key) => current[key] === next[key])) {
+    return current
+  }
+  return next
+}
+
 function readStoredBuild() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
@@ -34,12 +44,19 @@ export function BuildProvider({ children }) {
   const partsById = useMemo(() => new Map(products.map((part) => [part.id, part])), [products])
   const [selected, setSelected] = useState({})
   const [hydrated, setHydrated] = useState(false)
+  const hydrationStarted = useRef(false)
 
   useEffect(() => {
-    if (status !== 'ready') return
+    if (status !== 'ready' || hydrationStarted.current) return
+    hydrationStarted.current = true
     setSelected(normalizeSelected(readStoredBuild(), partsById))
     setHydrated(true)
   }, [status, partsById])
+
+  useEffect(() => {
+    if (status !== 'ready' || !hydrated) return
+    setSelected((current) => reconcileSelected(current, partsById))
+  }, [status, partsById, hydrated])
 
   useEffect(() => {
     if (!hydrated) return
