@@ -4,7 +4,7 @@ This guide describes the checked-in implementation, not a target architecture. T
 
 ## What FORGE does
 
-FORGE is a PC hardware discovery and planning application. Visitors can browse the catalog without signing in, configure an eight-slot PC, see checks that are supported by the catalog data, generate budget/use-case plans, inspect illustrative game/software profiles, and ask the FORGE Agent questions. Cart and current-build state are browser-local. Production authentication now uses a PostgreSQL repository in source; applying and exercising its migration remains pending. Checkout validates against the PostgreSQL catalog but order records remain JSON-file-backed.
+FORGE is a PC hardware discovery and planning application. Visitors can browse the catalog without signing in, configure an eight-slot PC, see checks that are supported by the catalog data, generate budget/use-case plans, inspect illustrative game/software profiles, and ask the FORGE Agent questions. Cart and current-build state are browser-local. Authentication and order records use PostgreSQL repositories; checkout validates against the PostgreSQL catalog before persisting.
 
 Catalog pricing is illustrative rather than live retail pricing. Game/software requirements are planning targets. A compatibility result is only as complete as the specifications and verification metadata for the selected components.
 
@@ -33,8 +33,8 @@ The root `package.json` is a script runner, not a dependency manifest with a roo
 flowchart LR
   Browser[React + Vite client]
   API[Node HTTP API]
-  PG[(PostgreSQL: catalog, accounts, sessions)]
-  JSON[(forge-db.json: orders; legacy auth arrays preserved)]
+  PG[(PostgreSQL: catalog, accounts, sessions, orders)]
+  JSON[(forge-db.json: legacy data only; not read by runtime)]
   Local[Browser storage: cart, build, Agent history]
   AI[Optional OpenAI-compatible provider]
   Static[games.json profiles]
@@ -201,8 +201,8 @@ Routes are declared in `server/src/routes/apiRoutes.js`. The native server retur
 | `GET /api/auth/me` | `{ user }` or `{ user: null }` | Public session introspection; PostgreSQL |
 | `PUT /api/auth/profile` | Updates full name, phone, country, city, area code, and address | Requires valid session; PostgreSQL |
 | `POST /api/auth/forgot-password` | Validates email format, then returns 501 `password_reset_unavailable` | Public; email/reset flow not implemented |
-| `GET /api/orders` | `{ orders }`, sorted newest first | Requires valid session; JSON file store |
-| `POST /api/orders` | `items`, delivery details, optional `paymentMethod`, `saveToProfile`, compatibility acknowledgment; returns `{ order, user }` | Requires valid session; validates against PostgreSQL catalog, persists JSON file; only `pay_on_delivery` accepted |
+| `GET /api/orders` | `{ orders }`, sorted newest first | Requires valid session; PostgreSQL |
+| `POST /api/orders` | `items`, delivery details, optional `paymentMethod`, `saveToProfile`, compatibility acknowledgment; returns `{ order, user }` | Requires valid session; validates against PostgreSQL catalog and atomically persists order, item snapshots, and optional profile changes; only `pay_on_delivery` accepted |
 
 There are no development mock-authentication endpoints or credentials. The PostgreSQL-backed `/api/auth/*` API is used in all environments. There are no API routes for saved builds, persisted carts, address CRUD, catalog mutation, inventory, order administration, roles, or payment processing.
 
@@ -218,9 +218,9 @@ Session lookup joins the account and requires `expires_at > now()` in PostgreSQL
 
 The existing cookie contract remains `forge_session`, HttpOnly, SameSite=Lax, Path `/`, and 30-day Max-Age. Production cookies always include `Secure`; direct TLS and `x-forwarded-proto: https` are also detected, and `FORGE_COOKIE_SECURE=true` forces it in other environments. Clearing uses the same Path/SameSite/Secure attributes. Unsafe account/order requests with an `Origin` are accepted only from the same origin or an exact configured `CORS_ORIGIN`; no-Origin non-browser requests remain allowed. Credentialed CORS ignores wildcard origins.
 
-The profile continues to support one delivery address; there is no address collection API/table. Orders remain in `<FORGE_DATA_DIR>/forge-db.json`. The store no longer exposes user/session operations. If a valid JSON file contains legacy `users` or `sessions` arrays, order-store rewrites preserve those arrays, but authentication does not read them and no automatic import is attempted.
+The profile continues to support one delivery address; there is no address collection API/table. Migration `005_orders_persistence.sql` creates PostgreSQL `orders` and `order_items` tables. Order item and delivery snapshots are JSONB; catalog IDs are intentionally not foreign keys so historical snapshots remain readable if catalog records change. Order and item rows are created in a single transaction. When `saveToProfile` is true, the profile update joins that same transaction.
 
-For this implementation, metadata-only inspection found no default `server/data/forge-db.json`, no `.env` setting for `FORGE_DATA_DIR`, and no process `FORGE_DATA_DIR`; therefore no local account/session records were available for import and no local backup was made. This does not establish that other deployment directories are empty. Before deploying to an environment with an existing store, back it up outside the served tree, inventory counts without printing records, and prepare/review an ID-preserving import before switching authentication. Existing sessions are intentionally not migrated.
+The local legacy `server/data/forge-db.json` was inspected without printing record data and contained zero orders. It also contains legacy auth arrays that are no longer read; the file is retained untouched. Legacy order records from other deployment directories are not automatically imported. Before deploying to an environment that has such records, back up the file and prepare/review an ID-preserving import. Existing sessions are not migrated.
 
 No email delivery integration exists. `POST /api/auth/forgot-password` continues to return 501 after syntactic email validation; it does not look up accounts or expose reset tokens. No reset-token table or fake delivery path was added.
 
@@ -267,7 +267,7 @@ Do not delete JSON data as part of routine database work. The product snapshot i
 
 The cart (`forge.cart.v1`) and current build (`forge.build.v1`) are browser-local. Checkout sends selected cart lines to `POST /api/orders`. The API reads current products from PostgreSQL, resolves IDs, recomputes prices, checks quantity bounds, checks all eight parts for build items, and rejects known incompatibilities. Compatibility requiring review must be acknowledged. It accepts pay-on-delivery only and stores a delivery snapshot with each order.
 
-After validation, an order and optional profile update are written through separate file-store operations. Order history is in that same JSON file. There is no PostgreSQL order transaction, foreign key, inventory reservation/decrement, payment gateway, cancellation/refund, or fulfillment status workflow. The stored initial status is `recorded`.
+After validation, the order, item snapshots, and optional profile update are written in one PostgreSQL transaction. Order history is selected by authenticated account and sorted newest first. The schema constrains supported payment methods, quantities, totals, status values, and ownership references. There is no inventory reservation/decrement, payment gateway, cancellation/refund implementation, or fulfillment status workflow; the stored initial status is `recorded`.
 
 ## FORGE Agent
 
@@ -301,7 +301,7 @@ Authentication-focused tests can be run with `node --test tests/auth.test.mjs te
 
 ## Known limitations and contribution workflow
 
-Known limitations include JSON-file order persistence, browser-local cart/current build, sample-only account dashboard data, no password-reset email, no real payments or stock, no admin API, static game/software profile data, and incomplete physical compatibility evidence. Migration 004 is applied in the currently inspected database; implementation tests also use a repository test double and SQL-query mocks. The detailed status and manual verification steps are in [BACKEND_INSPECTION_REPORT.txt](./BACKEND_INSPECTION_REPORT.txt).
+Known limitations include browser-local cart/current build, sample-only account dashboard data, no password-reset email, no real payments or stock, no admin API, static game/software profile data, and incomplete physical compatibility evidence. Legacy JSON orders are not automatically imported; the local file checked during this change contained none. Repository tests use SQL-query mocks and do not replace an integration test against PostgreSQL.
 
 For a backend change:
 

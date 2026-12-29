@@ -1,3 +1,5 @@
+import { withTransaction } from './withTransaction.js'
+
 function normalizeEmail(email) {
   return String(email ?? '').trim().toLowerCase()
 }
@@ -54,37 +56,16 @@ async function insertSession(client, session) {
   )
 }
 
-async function withTransaction(pool, operation) {
-  const client = await pool.connect()
-  let releaseError
-  let transactionStarted = false
-  let failure
-  let result
-  try {
-    await client.query('BEGIN')
-    transactionStarted = true
-    result = await operation(client)
-    await client.query('COMMIT')
-    transactionStarted = false
-  } catch (error) {
-    failure = error
-    if (transactionStarted) {
-      try {
-        await client.query('ROLLBACK')
-      } catch (rollbackError) {
-        error.rollbackError = rollbackError
-        releaseError = rollbackError
-      }
-    }
-  }
-  try {
-    client.release(releaseError)
-  } catch (error) {
-    if (failure) failure.releaseError = error
-    else failure = error
-  }
-  if (failure) throw failure
-  return result
+export async function updateAccountProfile(client, id, profile) {
+  const result = await client.query(
+    `UPDATE accounts
+    SET full_name = $2, phone = $3, country = $4, city = $5, area_code = $6,
+      address = $7, updated_at = now()
+    WHERE id = $1
+    RETURNING ${ACCOUNT_COLUMNS}`,
+    [id, profile.fullName, profile.phone, profile.country, profile.city, profile.areaCode, profile.address],
+  )
+  return toAccount(result.rows[0])
 }
 
 export function createAuthRepository(pool) {
@@ -118,15 +99,7 @@ export function createAuthRepository(pool) {
     },
 
     async updateProfile(id, profile) {
-      const result = await pool.query(
-        `UPDATE accounts
-        SET full_name = $2, phone = $3, country = $4, city = $5, area_code = $6,
-          address = $7, updated_at = now()
-        WHERE id = $1
-        RETURNING ${ACCOUNT_COLUMNS}`,
-        [id, profile.fullName, profile.phone, profile.country, profile.city, profile.areaCode, profile.address],
-      )
-      return toAccount(result.rows[0])
+      return updateAccountProfile(pool, id, profile)
     },
 
     async createSession(session) {

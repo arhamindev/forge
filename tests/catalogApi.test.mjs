@@ -1,22 +1,13 @@
-import test, { after } from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { createForgeServer } from '../server/src/server.js'
 import { createCatalogPool } from './helpers/catalogPool.mjs'
 
 const CATALOG = JSON.parse(readFileSync(new URL('../client/src/data/parts.json', import.meta.url), 'utf8'))
-const tempDirs = []
-
-after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true })
-})
 
 async function startServer(dbPool = createCatalogPool(CATALOG)) {
-  const dataDir = mkdtempSync(join(tmpdir(), 'forge-catalog-api-'))
-  tempDirs.push(dataDir)
-  const server = createForgeServer({ env: { FORGE_DATA_DIR: dataDir }, dbPool })
+  const server = createForgeServer({ dbPool })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', resolve)

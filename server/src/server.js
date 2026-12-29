@@ -4,8 +4,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveApiRoute } from './routes/apiRoutes.js'
 import { applyCors, HttpError, isTrustedRequestOrigin, sendJson } from './middleware/http.js'
-import { createFileStore, resolveDataDir } from './store/fileStore.js'
 import { createAuthRepository } from './services/authRepository.js'
+import { createOrderRepository } from './services/orderRepository.js'
 
 const DEFAULT_DIST_DIR = fileURLToPath(new URL('../../client/dist', import.meta.url))
 
@@ -125,10 +125,11 @@ export function createForgeServer({
   env = process.env,
   dbPool = null,
   authRepository: providedAuthRepository = null,
+  orderRepository: providedOrderRepository = null,
 } = {}) {
-  const store = createFileStore(resolveDataDir(env))
   const authRepository = providedAuthRepository ?? (dbPool ? createAuthRepository(dbPool) : null)
-  const context = { env, store, dbPool, authRepository }
+  const orderRepository = providedOrderRepository ?? (dbPool ? createOrderRepository(dbPool) : null)
+  const context = { env, dbPool, authRepository, orderRepository }
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost')

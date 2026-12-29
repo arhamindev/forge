@@ -1,31 +1,26 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { createForgeServer } from '../server/src/server.js'
-import { createFileStore } from '../server/src/store/fileStore.js'
 import { hashSessionToken } from '../server/src/services/authService.js'
 import { getCatalogProducts } from '../shared/catalog.js'
 import { createCatalogPool } from './helpers/catalogPool.mjs'
 import { createMemoryAuthRepository } from './helpers/memoryAuthRepository.mjs'
+import { createMemoryOrderRepository } from './helpers/memoryOrderRepository.mjs'
 
-const tempDirs = []
+const savedApiKey = process.env.AI_API_KEY
+delete process.env.AI_API_KEY
+
 after(() => {
-  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true })
+  if (savedApiKey !== undefined) process.env.AI_API_KEY = savedApiKey
 })
 
-function makeDataDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'forge-data-'))
-  tempDirs.push(dir)
-  return dir
-}
-
-async function startServer(dataDir, authRepository = createMemoryAuthRepository()) {
+async function startServer(authRepository = createMemoryAuthRepository(), orderRepository = createMemoryOrderRepository(authRepository)) {
   const server = createForgeServer({
-    env: { FORGE_DATA_DIR: dataDir },
+    env: {},
     dbPool: createCatalogPool(CATALOG),
     authRepository,
+    orderRepository,
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -71,8 +66,8 @@ function cookieFrom(response) {
 }
 
 test('registration validates fields, stores hashed credentials, and never exposes secrets', async () => {
-  const dataDir = makeDataDir()
-  const { base, close, authRepository } = await startServer(dataDir)
+  const authRepository = createMemoryAuthRepository()
+  const { base, close } = await startServer(authRepository)
   try {
     const invalid = await postJson(`${base}/api/auth/register`, { ...VALID_USER, email: 'nope', password: 'short', confirmPassword: 'mismatch', phone: '12' })
     assert.equal(invalid.status, 400)
@@ -100,7 +95,6 @@ test('registration validates fields, stores hashed credentials, and never expose
       assert.equal(secretKey in createdBody.user, false)
     }
     assert.equal(JSON.stringify(createdBody).includes('forgepass1'), false)
-    assert.equal(existsSync(join(dataDir, 'forge-db.json')), false)
     const storedAccount = [...authRepository.accounts.values()][0]
     assert.notEqual(storedAccount.passwordHash, 'forgepass1')
     assert.equal(authRepository.sessions.has(hashSessionToken(cookie.split('=')[1])), true)
@@ -193,8 +187,7 @@ test('registration validates fields, stores hashed credentials, and never expose
 })
 
 test('orders require an account, recompute prices, and keep gift delivery separate from the saved address', async () => {
-  const dataDir = makeDataDir()
-  const { base, close } = await startServer(dataDir)
+  const { base, close } = await startServer()
   try {
     const anonymousOrder = await postJson(`${base}/api/orders`, { items: [{ kind: 'part', partId: 'cpu-01', qty: 1 }], delivery: VALID_USER })
     assert.equal(anonymousOrder.status, 401)
@@ -300,10 +293,10 @@ test('orders require an account, recompute prices, and keep gift delivery separa
   }
 })
 
-test('session lookup survives API recreation through the shared repository while orders remain file-backed', async () => {
-  const dataDir = makeDataDir()
+test('session and order lookup survive API recreation through shared repositories', async () => {
   const authRepository = createMemoryAuthRepository()
-  let server = await startServer(dataDir, authRepository)
+  const orderRepository = createMemoryOrderRepository(authRepository)
+  let server = await startServer(authRepository, orderRepository)
   let cookie
   try {
     const registered = await postJson(`${server.base}/api/auth/register`, VALID_USER)
@@ -318,7 +311,7 @@ test('session lookup survives API recreation through the shared repository while
     await server.close()
   }
 
-  server = await startServer(dataDir, authRepository)
+  server = await startServer(authRepository, orderRepository)
   try {
     const me = await (await fetch(`${server.base}/api/auth/me`, { headers: { Cookie: cookie } })).json()
     assert.equal(me.user.email, 'asha@example.com')
@@ -329,25 +322,4 @@ test('session lookup survives API recreation through the shared repository while
   } finally {
     await server.close()
   }
-})
-
-test('order file-store writes preserve legacy user and session records without authenticating from them', () => {
-  const dataDir = makeDataDir()
-  const file = join(dataDir, 'forge-db.json')
-  const legacy = {
-    users: [{ id: 'legacy-id', email: 'legacy@example.test', passwordHash: 'redacted-test-hash', passwordSalt: 'redacted-test-salt' }],
-    sessions: [{ tokenHash: 'a'.repeat(64), userId: 'legacy-id', expiresAt: '2099-01-01T00:00:00.000Z' }],
-    orders: [],
-  }
-  writeFileSync(file, JSON.stringify(legacy), 'utf8')
-  const store = createFileStore(dataDir)
-
-  store.createOrder({ id: 'order-1', userId: 'legacy-id', items: [] })
-
-  const persisted = JSON.parse(readFileSync(file, 'utf8'))
-  assert.deepEqual(persisted.users, legacy.users)
-  assert.deepEqual(persisted.sessions, legacy.sessions)
-  assert.equal(persisted.orders.length, 1)
-  assert.equal(typeof store.findUserById, 'undefined')
-  assert.equal(typeof store.findSession, 'undefined')
 })

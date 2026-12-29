@@ -178,3 +178,23 @@ test('account migration defines normalized unique accounts and hashed expiring s
   assert.match(sql, /CREATE INDEX sessions_expires_at_idx/)
   assert.doesNotMatch(sql, /CREATE TABLE orders/i)
 })
+
+test('order migration defines account-owned orders and immutable item snapshots', () => {
+  const sql = readFileSync(new URL('../server/src/db/migrations/005_orders_persistence.sql', import.meta.url), 'utf8')
+
+  assert.match(sql, /CREATE TABLE orders\s*\([\s\S]*?id uuid PRIMARY KEY/)
+  assert.match(sql, /public_ref text NOT NULL/)
+  assert.match(sql, /CONSTRAINT orders_public_ref_unique UNIQUE \(public_ref\)/)
+  assert.match(sql, /account_id uuid NOT NULL REFERENCES accounts\(id\) ON DELETE RESTRICT/)
+  assert.match(sql, /item_count integer NOT NULL CHECK \(item_count > 0\)/)
+  assert.match(sql, /subtotal numeric\(12, 2\) NOT NULL CHECK \(subtotal >= 0\)/)
+  assert.match(sql, /payment_method text NOT NULL CHECK \(payment_method = 'pay_on_delivery'\)/)
+  assert.match(sql, /delivery_snapshot jsonb NOT NULL CHECK \(jsonb_typeof\(delivery_snapshot\) = 'object'\)/)
+  assert.match(sql, /CREATE TABLE order_items/)
+  assert.match(sql, /order_id uuid NOT NULL REFERENCES orders\(id\) ON DELETE CASCADE/)
+  assert.match(sql, /quantity integer NOT NULL CHECK \(quantity BETWEEN 1 AND 10\)/)
+  assert.match(sql, /item_snapshot jsonb NOT NULL CHECK \(jsonb_typeof\(item_snapshot\) = 'object'\)/)
+  assert.match(sql, /CHECK \(line_total = unit_price \* quantity\)/)
+  assert.match(sql, /CREATE INDEX orders_account_created_at_idx ON orders \(account_id, created_at DESC\)/)
+  assert.match(sql, /CREATE INDEX order_items_order_id_line_number_idx ON order_items \(order_id, line_number\)/)
+})

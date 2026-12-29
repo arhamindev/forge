@@ -102,9 +102,10 @@ export function publicOrder(order) {
   }
 }
 
-export async function handleCreateOrder(req, res, { store, dbPool, authRepository }) {
+export async function handleCreateOrder(req, res, { orderRepository, dbPool, authRepository }) {
   const { user } = await requireUser(req, authRepository)
   if (!dbPool) throw new HttpError(503, 'catalog_unavailable', 'The FORGE catalog is unavailable right now.')
+  if (!orderRepository) throw new HttpError(503, 'orders_unavailable', 'The FORGE order service is unavailable right now.')
   const body = await readJsonBody(req)
   const paymentMethod = body?.paymentMethod === undefined ? 'pay_on_delivery' : body.paymentMethod
   if (!PAYMENT_METHODS.includes(paymentMethod)) {
@@ -129,31 +130,33 @@ export async function handleCreateOrder(req, res, { store, dbPool, authRepositor
     status: 'recorded',
     createdAt: new Date().toISOString(),
   }
-  store.createOrder(order)
 
-  // Gift orders keep their own delivery snapshot; the saved account address changes only on explicit opt-in.
-  let accountUser = user
-  if (body?.saveToProfile === true) {
-    accountUser = await authRepository.updateProfile(user.id, {
+  const profile = body?.saveToProfile === true
+    ? {
       fullName: delivery.recipientName,
       phone: delivery.phone,
       country: delivery.country,
       city: delivery.city,
       areaCode: delivery.areaCode,
       address: delivery.address,
-    })
-    if (!accountUser) throw new HttpError(401, 'unauthenticated', 'Please sign in to continue.')
+    }
+    : null
+  let saved
+  try {
+    saved = await orderRepository.createOrder(order, { profile })
+  } catch (error) {
+    if (error?.code === 'order_account_not_found') {
+      throw new HttpError(401, 'unauthenticated', 'Please sign in to continue.')
+    }
+    throw error
   }
 
-  sendJson(res, 201, { order: publicOrder(order), user: publicUser(accountUser) })
+  sendJson(res, 201, { order: publicOrder(saved.order), user: publicUser(saved.user ?? user) })
 }
 
-export async function handleListOrders(req, res, { store, authRepository }) {
+export async function handleListOrders(req, res, { orderRepository, authRepository }) {
   const { user } = await requireUser(req, authRepository)
-  const orders = store
-    .listOrdersByUser(user.id)
-    .slice()
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .map(publicOrder)
+  if (!orderRepository) throw new HttpError(503, 'orders_unavailable', 'The FORGE order service is unavailable right now.')
+  const orders = (await orderRepository.listOrdersByUser(user.id)).map(publicOrder)
   sendJson(res, 200, { orders })
 }
