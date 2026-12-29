@@ -9,6 +9,12 @@ import {
 } from '../controllers/authController.js'
 import { handleCreateOrder, handleListOrders } from '../controllers/orderController.js'
 import {
+  handleCreateSavedBuild,
+  handleDeleteSavedBuild,
+  handleListSavedBuilds,
+  handleUpdateSavedBuild,
+} from '../controllers/savedBuildController.js'
+import {
   handleGetCatalog,
   handleGetProduct,
   handleListCategories,
@@ -33,6 +39,10 @@ const routes = [
   { method: 'POST', path: '/api/auth/forgot-password', handler: handleForgotPassword },
   { method: 'GET', path: '/api/orders', handler: handleListOrders },
   { method: 'POST', path: '/api/orders', handler: handleCreateOrder },
+  { method: 'GET', path: '/api/builds', handler: handleListSavedBuilds },
+  { method: 'POST', path: '/api/builds', handler: handleCreateSavedBuild },
+  { method: 'PUT', path: '/api/builds/:buildId', handler: handleUpdateSavedBuild },
+  { method: 'DELETE', path: '/api/builds/:buildId', handler: handleDeleteSavedBuild },
 ]
 
 function matchPath(pattern, pathname) {

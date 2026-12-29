@@ -198,3 +198,15 @@ test('order migration defines account-owned orders and immutable item snapshots'
   assert.match(sql, /CREATE INDEX orders_account_created_at_idx ON orders \(account_id, created_at DESC\)/)
   assert.match(sql, /CREATE INDEX order_items_order_id_line_number_idx ON order_items \(order_id, line_number\)/)
 })
+
+test('saved builds migration defines account-owned, slot-keyed JSONB build records', () => {
+  const sql = readFileSync(new URL('../server/src/db/migrations/006_saved_builds.sql', import.meta.url), 'utf8')
+
+  assert.match(sql, /CREATE TABLE saved_builds\s*\([\s\S]*?id uuid PRIMARY KEY/)
+  assert.match(sql, /account_id uuid NOT NULL REFERENCES accounts\(id\) ON DELETE CASCADE/)
+  assert.match(sql, /name text NOT NULL CHECK \(name = btrim\(name\) AND char_length\(name\) BETWEEN 1 AND 60\)/)
+  assert.match(sql, /selected_parts jsonb NOT NULL CHECK \(jsonb_typeof\(selected_parts\) = 'object'\)/)
+  assert.match(sql, /created_at timestamptz NOT NULL DEFAULT now\(\)/)
+  assert.match(sql, /updated_at timestamptz NOT NULL DEFAULT now\(\)/)
+  assert.match(sql, /CREATE INDEX saved_builds_account_updated_at_idx\s+ON saved_builds \(account_id, updated_at DESC, id DESC\)/)
+})

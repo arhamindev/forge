@@ -6,6 +6,7 @@ import { resolveApiRoute } from './routes/apiRoutes.js'
 import { applyCors, HttpError, isTrustedRequestOrigin, sendJson } from './middleware/http.js'
 import { createAuthRepository } from './services/authRepository.js'
 import { createOrderRepository } from './services/orderRepository.js'
+import { createSavedBuildRepository } from './services/savedBuildRepository.js'
 import { createRateLimiter } from './services/authRateLimit.js'
 
 const DEFAULT_DIST_DIR = fileURLToPath(new URL('../../client/dist', import.meta.url))
@@ -119,6 +120,7 @@ const csrfProtectedPaths = new Set([
   '/api/auth/logout',
   '/api/auth/profile',
   '/api/orders',
+  '/api/builds',
 ])
 
 export function createForgeServer({
@@ -127,15 +129,17 @@ export function createForgeServer({
   dbPool = null,
   authRepository: providedAuthRepository = null,
   orderRepository: providedOrderRepository = null,
+  savedBuildRepository: providedSavedBuildRepository = null,
   authRateLimits = { login: 10, register: 5, windowMs: 15 * 60 * 1000 },
 } = {}) {
   const authRepository = providedAuthRepository ?? (dbPool ? createAuthRepository(dbPool) : null)
   const orderRepository = providedOrderRepository ?? (dbPool ? createOrderRepository(dbPool) : null)
+  const savedBuildRepository = providedSavedBuildRepository ?? (dbPool ? createSavedBuildRepository(dbPool) : null)
   const authRateLimiters = new Map([
     ['POST /api/auth/login', createRateLimiter({ limit: authRateLimits.login, windowMs: authRateLimits.windowMs })],
     ['POST /api/auth/register', createRateLimiter({ limit: authRateLimits.register, windowMs: authRateLimits.windowMs })],
   ])
-  const context = { env, dbPool, authRepository, orderRepository }
+  const context = { env, dbPool, authRepository, orderRepository, savedBuildRepository }
   return http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost')
@@ -163,7 +167,9 @@ export function createForgeServer({
           )
           return
         }
-        if (csrfProtectedPaths.has(pathname) && !isTrustedRequestOrigin(req, env)) {
+        const isSavedBuildMutation = /^\/api\/builds\/[^/]+$/.test(pathname)
+          && (req.method === 'PUT' || req.method === 'DELETE')
+        if ((csrfProtectedPaths.has(pathname) || isSavedBuildMutation) && !isTrustedRequestOrigin(req, env)) {
           throw new HttpError(403, 'untrusted_origin', 'This request origin is not allowed.')
         }
         const limiter = authRateLimiters.get(`${req.method} ${pathname}`)
