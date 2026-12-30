@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   Check,
@@ -30,6 +30,8 @@ import { getPartsSync } from '../services/catalog.js'
 import { manufacturerOf } from '../lib/catalogMeta.js'
 import { useBuild } from '../context/BuildContext.jsx'
 import { useCart } from '../context/CartContext.jsx'
+import { useAuth } from '../context/AuthContext.jsx'
+import { authApi } from '../services/auth.js'
 import { usePageContext } from '../context/AgentContext.jsx'
 import PageHeader from '../components/PageHeader.jsx'
 import CompatibilityPanel from '../components/CompatibilityPanel.jsx'
@@ -61,11 +63,34 @@ const SLOT_HINTS = {
 }
 
 export default function BuilderPage() {
-  const { selected, selectedParts, evaluation, removeSlot, clearBuild, loadFromArray } = useBuild()
+  const {
+    selected,
+    selectedParts,
+    evaluation,
+    savedBuild,
+    removeSlot,
+    clearBuild,
+    loadFromArray,
+    markSavedBuild,
+    clearSavedBuildAssociation,
+  } = useBuild()
   const { addBuildToCart, isBuildInCart, openDrawer } = useCart()
+  const { user } = useAuth()
+  const navigate = useNavigate()
   const [pickerSlot, setPickerSlot] = useState(null)
   const [notice, setNotice] = useState('')
   const [confirmAction, setConfirmAction] = useState(null)
+  const [savedBuildName, setSavedBuildName] = useState(savedBuild?.name || '')
+  const [savedBuildBusy, setSavedBuildBusy] = useState(false)
+  const [savedBuildFeedback, setSavedBuildFeedback] = useState(null)
+  const previousSavedBuildId = useRef(savedBuild?.id ?? null)
+
+  useEffect(() => {
+    const savedBuildId = savedBuild?.id ?? null
+    setSavedBuildName(savedBuild?.name ?? '')
+    if (previousSavedBuildId.current !== savedBuildId) setSavedBuildFeedback(null)
+    previousSavedBuildId.current = savedBuildId
+  }, [savedBuild?.id, savedBuild?.name])
 
   const quickStartBuild = useMemo(() => {
     const result = generateRecommendations(getPartsSync(), { budget: 1200, useCase: 'gaming' })
@@ -162,6 +187,57 @@ export default function BuilderPage() {
     setNotice(evaluation.compatible
       ? 'Your complete custom build was added to your cart as one PC package.'
       : 'Your build was added to your cart. Review all compatibility warnings and source verification before checkout.')
+  }
+
+  async function saveAccountBuild(event, mode = 'new') {
+    event?.preventDefault()
+    if (savedBuildBusy) return
+    if (!user) {
+      navigate('/login', { state: { from: '/builder' } })
+      return
+    }
+
+    const name = savedBuildName.trim()
+    if (!name || [...name].length > 60) {
+      setSavedBuildFeedback({ type: 'error', message: 'Enter a build name between 1 and 60 characters.' })
+      return
+    }
+    if (!selectedParts.length) {
+      setSavedBuildFeedback({ type: 'error', message: 'Add at least one component before saving a build.' })
+      return
+    }
+
+    const selectedPartIds = Object.fromEntries(
+      BUILD_SLOTS.filter((slot) => selected[slot.key]).map((slot) => [slot.key, selected[slot.key].id]),
+    )
+    setSavedBuildBusy(true)
+    setSavedBuildFeedback(null)
+    try {
+      const data = mode === 'update' && savedBuild
+        ? await authApi.updateSavedBuild(savedBuild.id, { name, selectedParts: selectedPartIds })
+        : await authApi.createSavedBuild({ name, selectedParts: selectedPartIds })
+      previousSavedBuildId.current = data.build.id
+      markSavedBuild(data.build)
+      setSavedBuildName(data.build.name)
+      setSavedBuildFeedback({
+        type: 'success',
+        message: mode === 'update' && savedBuild
+          ? 'Your saved build was updated.'
+          : 'Your build was saved to your FORGE account.',
+      })
+    } catch (error) {
+      if (error?.status === 401) {
+        clearSavedBuildAssociation()
+        navigate('/login', { state: { from: '/builder' } })
+        return
+      }
+      setSavedBuildFeedback({
+        type: 'error',
+        message: error?.message || 'We could not save this build. Please try again.',
+      })
+    } finally {
+      setSavedBuildBusy(false)
+    }
   }
 
   function handleConfirm() {
@@ -322,6 +398,48 @@ export default function BuilderPage() {
                 </section>
 
                 <div className="builder-aside__actions">
+                  <form className="builder-save" onSubmit={(event) => saveAccountBuild(event)}>
+                    <label className="builder-save__field" htmlFor="builder-saved-build-name">
+                      Build name
+                      <input
+                        id="builder-saved-build-name"
+                        type="text"
+                        value={savedBuildName}
+                        onChange={(event) => {
+                          setSavedBuildName(event.target.value)
+                          setSavedBuildFeedback(null)
+                        }}
+                        maxLength={60}
+                        placeholder="e.g. Studio workstation"
+                        disabled={savedBuildBusy}
+                      />
+                    </label>
+                    <div className="builder-save__actions">
+                      <button type="submit" className="btn btn--secondary btn--sm" disabled={savedBuildBusy || !filledCount}>
+                        {savedBuildBusy ? 'Saving…' : 'Save as new'}
+                      </button>
+                      {savedBuild && (
+                        <button
+                          type="button"
+                          className="btn btn--secondary btn--sm"
+                          onClick={(event) => saveAccountBuild(event, 'update')}
+                          disabled={savedBuildBusy || !filledCount}
+                        >
+                          {savedBuildBusy ? 'Saving…' : 'Update saved build'}
+                        </button>
+                      )}
+                    </div>
+                    {savedBuildFeedback && (
+                      <p className={`builder-save__feedback builder-save__feedback--${savedBuildFeedback.type}`} role={savedBuildFeedback.type === 'error' ? 'alert' : 'status'}>
+                        {savedBuildFeedback.message}
+                      </p>
+                    )}
+                    <p className="builder-save__hint">
+                      {savedBuild
+                        ? `Loaded account build: ${savedBuild.name}. Changes are not saved until you update it.`
+                        : 'Save an incomplete or complete configuration to your FORGE account.'}
+                    </p>
+                  </form>
                   {canAddBuildToCart ? (
                     customBuildInCart ? (
                       <button type="button" className="btn btn--primary" onClick={openDrawer}>

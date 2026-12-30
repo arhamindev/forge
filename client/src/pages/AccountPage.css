@@ -647,6 +647,34 @@
   gap: 17px;
 }
 
+.account-saved-build {
+  display: grid;
+  gap: 15px;
+}
+
+.account-saved-build__rename {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 9px;
+}
+
+.account-saved-build__rename .input {
+  min-width: 0;
+  min-height: 38px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+
+.account-saved-build__rename .account-text-action {
+  white-space: nowrap;
+}
+
+.account-saved-build__rename .account-text-action:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 .account-build-card__head {
   display: flex;
   min-width: 0;
@@ -1305,6 +1333,11 @@
 
   .account-build-card__head {
     flex-wrap: wrap;
+  }
+
+  .account-saved-build__rename {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
   }
 
   .account-build-card__price {

@@ -51,4 +51,8 @@ export const authApi = {
   forgotPassword: (payload) => request('/api/auth/forgot-password', { method: 'POST', body: payload }),
   createOrder: (payload) => request('/api/orders', { method: 'POST', body: payload }),
   listOrders: (signal) => request('/api/orders', { signal }),
+  listSavedBuilds: (signal) => request('/api/builds', { signal }),
+  createSavedBuild: (payload) => request('/api/builds', { method: 'POST', body: payload }),
+  updateSavedBuild: (buildId, payload) => request(`/api/builds/${encodeURIComponent(buildId)}`, { method: 'PUT', body: payload }),
+  deleteSavedBuild: (buildId) => request(`/api/builds/${encodeURIComponent(buildId)}`, { method: 'DELETE' }),
 }

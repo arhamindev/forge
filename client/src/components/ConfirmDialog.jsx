@@ -10,6 +10,7 @@ export default function ConfirmDialog({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   tone = 'primary',
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }) {
@@ -88,6 +89,7 @@ export default function ConfirmDialog({
             type="button"
             className={`btn btn--sm ${tone === 'danger' ? 'btn--danger' : 'btn--primary'}`}
             onClick={() => onConfirm?.()}
+            disabled={confirmDisabled}
           >
             {confirmLabel}
           </button>

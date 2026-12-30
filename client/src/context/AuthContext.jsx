@@ -1,14 +1,22 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { authApi } from '../services/auth.js'
+import { useBuild } from './BuildContext.jsx'
 
 const AuthContext = createContext(null)
 
 const OFFLINE_MESSAGE = 'The FORGE account service is not reachable right now. Check your connection and try again.'
 
 export function AuthProvider({ children }) {
+  const { clearSavedBuildAssociation } = useBuild()
   const [user, setUser] = useState(null)
   const [status, setStatus] = useState('loading')
   const [bootError, setBootError] = useState('')
+  const previousUser = useRef(user)
+
+  useEffect(() => {
+    if (previousUser.current && !user) clearSavedBuildAssociation()
+    previousUser.current = user
+  }, [user, clearSavedBuildAssociation])
 
   const refreshUser = useCallback(async () => {
     setStatus((current) => current === 'ready' ? current : 'loading')

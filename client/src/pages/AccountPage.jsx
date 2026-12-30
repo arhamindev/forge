@@ -17,10 +17,12 @@ import {
   Save,
   Shield,
   ShoppingBag,
+  Trash2,
   UserRound,
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
+import { useBuild } from '../context/BuildContext.jsx'
 import { authApi } from '../services/auth.js'
 import { validateDeliveryFields, validateEmail } from '../lib/validate.js'
 import {
@@ -28,6 +30,7 @@ import {
   ACCOUNT_CURRENCIES,
 } from '../data/accountDemoData.js'
 import FormField from '../components/FormField.jsx'
+import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import './AccountPage.css'
 
 const SECTIONS = [
@@ -241,17 +244,100 @@ function AddressSection({ user, onEditProfile }) {
   )
 }
 
-function BuildSection() {
+function SavedBuildCard({ build, onLoad, onRename, onDelete }) {
+  const [editing, setEditing] = useState(false)
+  const [draftName, setDraftName] = useState(build.name)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const componentCount = Object.keys(build.selectedParts || {}).length
+
+  async function saveName(event) {
+    event.preventDefault()
+    if (saving) return
+    const name = draftName.trim()
+    if (!name || [...name].length > 60) {
+      setError('Enter a build name between 1 and 60 characters.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      const saved = await onRename(build, name)
+      setDraftName(saved.name)
+      setEditing(false)
+    } catch (renameError) {
+      setError(renameError?.message || 'We could not rename this build.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <article className="account-panel-card account-saved-build">
+      <div className="account-build-card__head">
+        <span className="account-build-icon"><Cpu size={18} aria-hidden="true" /></span>
+        <div className="account-build-card__title">
+          <p className="account-card-kicker">SAVED CONFIGURATION</p>
+          {editing ? (
+            <form className="account-saved-build__rename" onSubmit={saveName}>
+              <label className="sr-only" htmlFor={`saved-build-name-${build.id}`}>Build name</label>
+              <input
+                id={`saved-build-name-${build.id}`}
+                className="input"
+                value={draftName}
+                onChange={(event) => { setDraftName(event.target.value); setError('') }}
+                maxLength={60}
+                autoFocus
+                disabled={saving}
+              />
+              <button type="submit" className="account-text-action" disabled={saving}>{saving ? 'Saving…' : <><Save size={14} /> Save name</>}</button>
+              <button type="button" className="account-text-action" onClick={() => { setDraftName(build.name); setError(''); setEditing(false) }} disabled={saving}>Cancel</button>
+            </form>
+          ) : (
+            <h2>{build.name}</h2>
+          )}
+          <p>{componentCount} {componentCount === 1 ? 'component' : 'components'} <span aria-hidden="true">·</span> Updated {dateLabel(build.updatedAt)}</p>
+        </div>
+      </div>
+      {error && <p className="account-feedback account-feedback--error" role="alert"><CircleAlert size={15} />{error}</p>}
+      {!editing && (
+        <div className="account-card-actions account-inline-actions">
+          <button type="button" className="account-text-action" onClick={() => onLoad(build)}>Load in Builder <ArrowRight size={14} /></button>
+          <button type="button" className="account-text-action" onClick={() => { setDraftName(build.name); setEditing(true); setError('') }}><Pencil size={14} /> Rename</button>
+          <button type="button" className="account-text-action account-text-action--danger" onClick={() => onDelete(build)}><Trash2 size={14} /> Delete</button>
+        </div>
+      )}
+    </article>
+  )
+}
+
+function BuildSection({ builds, loading, error, actionError, onRetry, onLoad, onRename, onDelete }) {
   return (
     <section className="account-section">
-      <PageTitle eyebrow="Your configurations" title="My builds" description="Saved PC configurations are not connected to account storage yet." />
-      <EmptyState
-        icon={Cpu}
-        title="No saved builds"
-        action={<Link className="btn btn--secondary btn--sm" to="/builder">Open PC Builder <ArrowRight size={15} /></Link>}
-      >
-        Builds currently created in the PC Builder are not saved to your account. This count includes only account-backed saved builds.
-      </EmptyState>
+      <PageTitle eyebrow="Your configurations" title="My builds" description="Saved PC configurations linked to your FORGE account." />
+      {actionError && <p className="account-feedback account-feedback--error" role="alert"><CircleAlert size={16} />{actionError}</p>}
+      {loading ? (
+        <p className="account-muted" role="status">Loading your saved builds…</p>
+      ) : error ? (
+        <div className="account-panel-card" role="alert">
+          <p>{error}</p>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={onRetry}>Try again</button>
+        </div>
+      ) : builds.length ? (
+        <div className="account-build-list">
+          {builds.map((build) => (
+            <SavedBuildCard key={build.id} build={build} onLoad={onLoad} onRename={onRename} onDelete={onDelete} />
+          ))}
+        </div>
+      ) : (
+        <EmptyState
+          icon={Cpu}
+          title="No saved builds"
+          action={<Link className="btn btn--secondary btn--sm" to="/builder">Open PC Builder <ArrowRight size={15} /></Link>}
+        >
+          Save a configuration from the PC Builder to keep it with your FORGE account.
+        </EmptyState>
+      )}
     </section>
   )
 }
@@ -406,14 +492,27 @@ function PreferencesSection({ preferences, setPreferences }) {
   )
 }
 
-function OverviewSection({ user, orders, ordersLoading, ordersError, onNavigate, onViewOrder, onRetryOrders }) {
+function OverviewSection({
+  user,
+  orders,
+  ordersLoading,
+  ordersError,
+  builds,
+  buildsLoading,
+  buildsError,
+  onNavigate,
+  onViewOrder,
+  onRetryOrders,
+  onRetryBuilds,
+}) {
   const recentOrder = orders[0]
+  const recentBuild = builds[0]
   return (
     <section className="account-section account-overview">
       <PageTitle eyebrow="Account overview" title={`Good to see you, ${firstName(user?.fullName)}.`} description="Your FORGE account at a glance." />
       <div className="account-stat-grid">
         <button type="button" className="account-stat" onClick={() => onNavigate('builds')}>
-          <span className="account-stat__label"><Cpu size={15} /> Saved builds</span><strong>0</strong><span>Open your configurations <ArrowRight size={14} /></span>
+          <span className="account-stat__label"><Cpu size={15} /> Saved builds</span><strong>{buildsLoading || buildsError ? '—' : builds.length}</strong><span>Open your configurations <ArrowRight size={14} /></span>
         </button>
         <button type="button" className="account-stat" onClick={() => onNavigate('orders')}>
           <span className="account-stat__label"><Package size={15} /> Orders</span><strong>{ordersLoading ? '—' : orders.length}</strong><span>Review order history <ArrowRight size={14} /></span>
@@ -439,9 +538,17 @@ function OverviewSection({ user, orders, ordersLoading, ordersError, onNavigate,
         </section>
         <section className="account-panel-card account-overview-card">
           <div className="account-panel-card__heading">
-            <div><p className="account-card-kicker">SAVED BUILDS</p><h2>No saved builds</h2></div>
+            <div><p className="account-card-kicker">SAVED BUILDS</p><h2>{buildsLoading ? 'Loading saved builds…' : recentBuild?.name || 'No saved builds'}</h2></div>
           </div>
-          <p className="account-muted">Account-backed build saving is not available yet.</p>
+          <p className="account-muted">
+            {buildsLoading
+              ? 'Your account configurations are being loaded.'
+              : buildsError
+                ? <>{buildsError} <button type="button" className="account-text-action" onClick={onRetryBuilds}>Try again</button></>
+                : recentBuild
+                  ? `${builds.length} saved ${builds.length === 1 ? 'configuration' : 'configurations'} · Updated ${dateLabel(recentBuild.updatedAt)}`
+                  : 'Saved configurations from the PC Builder will appear here.'}
+          </p>
           <Link className="account-text-action" to="/builder">Open PC Builder <ChevronRight size={15} /></Link>
         </section>
       </div>
@@ -510,10 +617,18 @@ export default function AccountPage() {
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const { user, logout, updateProfile } = useAuth()
+  const { loadSavedBuild, updateSavedBuildAssociation, clearSavedBuildAssociation } = useBuild()
   const [orders, setOrders] = useState([])
   const [ordersLoading, setOrdersLoading] = useState(true)
   const [ordersError, setOrdersError] = useState('')
   const [orderRequestKey, setOrderRequestKey] = useState(0)
+  const [savedBuilds, setSavedBuilds] = useState([])
+  const [savedBuildsLoading, setSavedBuildsLoading] = useState(true)
+  const [savedBuildsError, setSavedBuildsError] = useState('')
+  const [savedBuildsRequestKey, setSavedBuildsRequestKey] = useState(0)
+  const [buildToDelete, setBuildToDelete] = useState(null)
+  const [deletingBuild, setDeletingBuild] = useState(false)
+  const [buildActionError, setBuildActionError] = useState('')
   const [preferences, setPreferences] = useState(() => ({
     ...INITIAL_PREFERENCES,
     country: user?.country || INITIAL_PREFERENCES.country,
@@ -551,10 +666,70 @@ export default function AccountPage() {
     }
   }, [user.id, orderRequestKey])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    authApi.listSavedBuilds(controller.signal)
+      .then((data) => {
+        if (!Array.isArray(data?.builds)) throw new Error('The account service returned an invalid saved-build list.')
+        if (active) setSavedBuilds(data.builds)
+      })
+      .catch((error) => {
+        if (!active || error?.name === 'AbortError') return
+        setSavedBuildsError(error?.message || 'We could not load your saved builds.')
+      })
+      .finally(() => {
+        if (active) setSavedBuildsLoading(false)
+      })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [user.id, savedBuildsRequestKey])
+
   function retryOrders() {
     setOrdersError('')
     setOrdersLoading(true)
     setOrderRequestKey((value) => value + 1)
+  }
+
+  function retrySavedBuilds() {
+    setSavedBuildsError('')
+    setSavedBuildsLoading(true)
+    setSavedBuildsRequestKey((value) => value + 1)
+  }
+
+  function loadAccountBuild(build) {
+    loadSavedBuild(build.selectedParts, build)
+    navigate('/builder')
+  }
+
+  async function renameAccountBuild(build, name) {
+    const data = await authApi.updateSavedBuild(build.id, { name })
+    setSavedBuilds((current) => current
+      .map((item) => item.id === build.id ? data.build : item)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
+    updateSavedBuildAssociation(data.build)
+    setBuildActionError('')
+    return data.build
+  }
+
+  async function deleteAccountBuild() {
+    if (!buildToDelete || deletingBuild) return
+    const build = buildToDelete
+    setDeletingBuild(true)
+    setBuildActionError('')
+    try {
+      await authApi.deleteSavedBuild(build.id)
+      setSavedBuilds((current) => current.filter((item) => item.id !== build.id))
+      clearSavedBuildAssociation(build.id)
+      setBuildToDelete(null)
+    } catch (error) {
+      setBuildActionError(error?.message || 'We could not delete this saved build.')
+      setBuildToDelete(null)
+    } finally {
+      setDeletingBuild(false)
+    }
   }
 
   function goToSection(section) {
@@ -578,10 +753,35 @@ export default function AccountPage() {
   }
 
   const sectionContent = {
-    overview: <OverviewSection user={user} orders={orders} ordersLoading={ordersLoading} ordersError={ordersError} onNavigate={goToSection} onRetryOrders={retryOrders} onViewOrder={(item) => setSelectedDetail(item)} />,
+    overview: (
+      <OverviewSection
+        user={user}
+        orders={orders}
+        ordersLoading={ordersLoading}
+        ordersError={ordersError}
+        builds={savedBuilds}
+        buildsLoading={savedBuildsLoading}
+        buildsError={savedBuildsError}
+        onNavigate={goToSection}
+        onRetryOrders={retryOrders}
+        onRetryBuilds={retrySavedBuilds}
+        onViewOrder={(item) => setSelectedDetail(item)}
+      />
+    ),
     personal: <ProfileSection user={user} updateProfile={updateProfile} />,
     addresses: <AddressSection user={user} onEditProfile={() => goToSection('personal')} />,
-    builds: <BuildSection />,
+    builds: (
+      <BuildSection
+        builds={savedBuilds}
+        loading={savedBuildsLoading}
+        error={savedBuildsError}
+        actionError={buildActionError}
+        onRetry={retrySavedBuilds}
+        onLoad={loadAccountBuild}
+        onRename={renameAccountBuild}
+        onDelete={setBuildToDelete}
+      />
+    ),
     orders: <OrderSection orders={orders} loading={ordersLoading} error={ordersError} onRetry={retryOrders} onView={(item) => setSelectedDetail(item)} />,
     security: <SecuritySection userEmail={user.email} />,
     preferences: <PreferencesSection preferences={preferences} setPreferences={setPreferences} />,
@@ -643,6 +843,17 @@ export default function AccountPage() {
           onClose={() => setSelectedDetail(null)}
         />
       )}
+      <ConfirmDialog
+        open={Boolean(buildToDelete)}
+        title="Delete saved build?"
+        description={buildToDelete ? `"${buildToDelete.name}" will be removed from your FORGE account.` : ''}
+        confirmLabel={deletingBuild ? 'Deleting…' : 'Delete build'}
+        cancelLabel="Keep build"
+        tone="danger"
+        confirmDisabled={deletingBuild}
+        onConfirm={deleteAccountBuild}
+        onCancel={() => { if (!deletingBuild) setBuildToDelete(null) }}
+      />
     </div>
   )
 }

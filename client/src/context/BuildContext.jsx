@@ -44,6 +44,7 @@ export function BuildProvider({ children }) {
   const partsById = useMemo(() => new Map(products.map((part) => [part.id, part])), [products])
   const [selected, setSelected] = useState({})
   const [hydrated, setHydrated] = useState(false)
+  const [savedBuild, setSavedBuild] = useState(null)
   const hydrationStarted = useRef(false)
 
   useEffect(() => {
@@ -101,11 +102,32 @@ export function BuildProvider({ children }) {
     })
   }, [])
 
-  const clearBuild = useCallback(() => setSelected({}), [])
+  const clearBuild = useCallback(() => {
+    setSelected({})
+    setSavedBuild(null)
+  }, [])
 
   const loadBuild = useCallback((input) => {
     setSelected(normalizeSelected(input, partsById))
+    setSavedBuild(null)
   }, [partsById])
+
+  const loadSavedBuild = useCallback((input, build) => {
+    setSelected(normalizeSelected(input, partsById))
+    setSavedBuild({ id: build.id, name: build.name })
+  }, [partsById])
+
+  const markSavedBuild = useCallback((build) => {
+    setSavedBuild({ id: build.id, name: build.name })
+  }, [])
+
+  const updateSavedBuildAssociation = useCallback((build) => {
+    setSavedBuild((current) => current?.id === build.id ? { id: build.id, name: build.name } : current)
+  }, [])
+
+  const clearSavedBuildAssociation = useCallback((buildId = null) => {
+    setSavedBuild((current) => buildId && current?.id !== buildId ? current : null)
+  }, [])
 
   const loadFromArray = useCallback((parts = []) => {
     const next = {}
@@ -115,6 +137,7 @@ export function BuildProvider({ children }) {
       if (slot) next[slot] = catalogPart
     }
     setSelected(next)
+    setSavedBuild(null)
   }, [partsById])
 
   const selectedParts = useMemo(
@@ -129,14 +152,35 @@ export function BuildProvider({ children }) {
     selectedParts,
     evaluation,
     hydrated,
+    savedBuild,
     setSlot,
     addPart,
     removeSlot,
     clearBuild,
     loadBuild,
+    loadSavedBuild,
+    markSavedBuild,
+    updateSavedBuildAssociation,
+    clearSavedBuildAssociation,
     loadFromArray,
     isSelected: (partId) => selectedParts.some((part) => part.id === partId),
-  }), [selected, selectedParts, evaluation, hydrated, setSlot, addPart, removeSlot, clearBuild, loadBuild, loadFromArray])
+  }), [
+    selected,
+    selectedParts,
+    evaluation,
+    hydrated,
+    savedBuild,
+    setSlot,
+    addPart,
+    removeSlot,
+    clearBuild,
+    loadBuild,
+    loadSavedBuild,
+    markSavedBuild,
+    updateSavedBuildAssociation,
+    clearSavedBuildAssociation,
+    loadFromArray,
+  ])
 
   return <BuildContext.Provider value={value}>{children}</BuildContext.Provider>
 }
